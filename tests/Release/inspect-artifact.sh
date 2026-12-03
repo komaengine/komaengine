@@ -163,6 +163,7 @@ for forbidden in \
     test-data \
     tests \
     .claude \
+    extensions \
     research \
     mockup \
     dist \
@@ -179,8 +180,16 @@ for forbidden in \
     fi
 done
 
+# Directory-only extensions (Premium Chapters) reach sites only through the
+# directory, so no copy of one may ride along anywhere in the release.
+if find "$PACKAGE" -type d -name premium-chapters -print -quit | grep -q .; then
+    echo "Artifact contains a directory-only extension:" >&2
+    find "$PACKAGE" -type d -name premium-chapters -print >&2
+    exit 1
+fi
+
 # Community ships exactly these plugins; anything else is local or private.
-shipped_plugins=' hello-koma '
+shipped_plugins=' hello-koma members-only '
 for plugin in "$PACKAGE"/plugins/*/; do
     [[ -d "$plugin" ]] || continue
     plugin="$(basename "$plugin")"

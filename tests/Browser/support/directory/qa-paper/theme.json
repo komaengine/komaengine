@@ -1,0 +1,11 @@
+{
+    "name": "QA Paper",
+    "slug": "qa-paper",
+    "version": "1.0.0",
+    "description": "Browser QA fixture offered by the local directory: Aozora's pages in a paper-white accent.",
+    "author": "KomaEngine",
+    "accent": "#4a5a6a",
+    "requires": {
+        "koma": "1.0.0"
+    }
+}

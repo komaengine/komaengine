@@ -91,7 +91,7 @@ done
 # selected tree contains.
 while IFS= read -r doc; do
     case "$doc" in
-        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md) ;;
+        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md) ;;
         *)
             echo "Artifact ships a document that is not a published reference: $doc" >&2
             exit 1
@@ -117,6 +117,37 @@ docker run --rm \
     "$BUILDER_IMAGE" \
     bash -lc "tests/Release/inspect-artifact.sh '/output/$(basename "$archive")'"
 
+# A directory-only extension must never ride along: the inspector refuses a
+# copy of this ZIP with extensions/ added, and one with a premium-chapters
+# folder anywhere.
+for tamper in komaengine/extensions/plugins/margin-note/plugin.json komaengine/storage/app/premium-chapters/plugin.json; do
+    python3 -I - "$archive" "$OUTPUT_ROOT/tampered.zip" "$tamper" <<'PY'
+import shutil, sys, zipfile
+source, target, name = sys.argv[1:4]
+shutil.copyfile(source, target)
+with zipfile.ZipFile(target, 'a') as archive:
+    archive.writestr(name, '{}\n')
+PY
+    if docker run --rm \
+        --env KOMA_EXPECTED_SOURCE_COMMIT="$SOURCE_COMMIT" \
+        --env KOMA_EXPECTED_RELEASE_VERSION="$RELEASE_VERSION" \
+        --env KOMA_INSPECT_SKIP_AUDIT=1 \
+        --volume "$ROOT:/workspace:ro" \
+        --volume "$OUTPUT_ROOT:/output:ro" \
+        --workdir /workspace \
+        "$BUILDER_IMAGE" \
+        bash -lc "tests/Release/inspect-artifact.sh /output/tampered.zip" > "$OUTPUT_ROOT/tampered.log" 2>&1; then
+        echo "The artifact inspector accepted a ZIP with $tamper." >&2
+        exit 1
+    fi
+    grep -qE 'forbidden path: extensions|directory-only extension' "$OUTPUT_ROOT/tampered.log" || {
+        echo "The artifact inspector refused $tamper for another reason:" >&2
+        cat "$OUTPUT_ROOT/tampered.log" >&2
+        exit 1
+    }
+    rm -f "$OUTPUT_ROOT/tampered.zip"
+done
+
 app_key="base64:$(openssl rand -base64 32)"
 docker run --rm \
     --env APP_ENV=production \
@@ -141,6 +172,9 @@ docker run --rm \
         && php /workspace/tests/Release/support/install-database.php \
         && php /workspace/tests/Release/support/verify-database.php \
         && php artisan koma:doctor --mode=operational --json \
+        && php artisan schedule:run >/dev/null \
+        && php artisan koma:update:status --json > /output/update-status.json \
+        && php /workspace/tests/Release/support/check-update-status.php /output/update-status.json \
         && touch .env \
         && chmod 600 .env \
         && scripts/install-ubuntu-services.sh \

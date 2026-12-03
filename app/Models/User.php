@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Notifications\PasswordResetLink;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -49,6 +50,12 @@ class User extends Authenticatable
             'password' => 'hashed',
             'admin_dashboard_preferences' => 'array',
         ];
+    }
+
+    /** The reset link, built from `APP_URL` and sent at once; see {@see PasswordResetLink}. */
+    public function sendPasswordResetNotification(#[\SensitiveParameter] $token): void
+    {
+        $this->notify(new PasswordResetLink($token));
     }
 
     public function isAdmin(): bool

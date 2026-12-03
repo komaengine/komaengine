@@ -22,6 +22,18 @@ namespace App\Engine\Settings;
  */
 final class SettingsSchema
 {
+    /**
+     * Top-level paths core routes own, which the series permalink base may
+     * not take. `account`, `forgot-password`, and `reset-password` were added
+     * in 1.2; `koma:doctor` warns about a site already using one.
+     */
+    public const RESERVED_SERIES_BASES = ['admin', 'login', 'register', 'logout', 'install', 'browse',
+        'mature-content', 'theme-assets', 'reader', 'robots.txt', 'up', 'storage', 'api',
+        'plugins', 'webhooks', 'account', 'forgot-password', 'reset-password'];
+
+    /** Segments under a series that the chapter base may not take. */
+    public const RESERVED_CHAPTER_BASES = ['comments'];
+
     /** @return array<string, string> tab key => label */
     public static function tabs(): array
     {
@@ -234,6 +246,7 @@ final class SettingsSchema
             'mail_mailer' => [
                 'tab' => 'mail', 'section' => 'Delivery', 'type' => 'select',
                 'label' => 'How mail is sent', 'default' => 'log',
+                'help' => 'Sending through SMTP or sendmail, with a From address set, also turns on password reset: the sign-in page offers "Forgot your password?", and a changed account email sends a notice to the old address. Send a test message first.',
                 'options' => [
                     'log' => 'Write to the log (no mail leaves the server)',
                     'smtp' => 'SMTP server',
@@ -296,6 +309,12 @@ final class SettingsSchema
                 'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
                 'label' => 'Finished and failed archive imports',
                 'help' => 'Imports run on the queue, so nothing on screen tells you how one ended.',
+                'default' => false, 'rules' => ['boolean'],
+            ],
+            'notify_core_update' => [
+                'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
+                'label' => 'One-click updates that finish or roll back',
+                'help' => 'An update runs from cron, a minute at a time, so it can end while nobody is watching.',
                 'default' => false, 'rules' => ['boolean'],
             ],
 

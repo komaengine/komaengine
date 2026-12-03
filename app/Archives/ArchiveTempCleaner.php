@@ -13,11 +13,11 @@ use Throwable;
  * Finds and removes archive staging workspaces left behind by a process that
  * was killed before its own cleanup ran.
  *
- * Imports and exports delete their workspace in a finally block, so this only
- * ever has hard-kill residue to deal with. It is deliberately narrow: it looks
- * at two fixed roots, considers only UUID-named directories directly inside
- * them, never follows a symbolic link, and never looks at retained source
- * archives. plan() changes nothing; apply() inspects every workspace again
+ * Imports, exports, extension installs, and update downloads delete their
+ * workspace in a finally block, so this only ever has hard-kill residue to
+ * deal with. It is deliberately narrow: it looks at four fixed roots,
+ * considers only UUID-named directories directly inside them, never follows
+ * a symbolic link, and never looks at retained source archives. plan() changes nothing; apply() inspects every workspace again
  * immediately before deleting it and leaves anything that changed.
  */
 final class ArchiveTempCleaner
@@ -33,15 +33,16 @@ final class ArchiveTempCleaner
 
     public const FAILED = 'failed';
 
+    /** Kind => [folder under storage/app, deepest nesting a workspace may have]. */
     private const ROOTS = [
-        'import' => 'archive-import-temp',
-        'export' => 'archive-temp',
+        'import' => ['archive-import-temp', 2],
+        'export' => ['archive-temp', 2],
+        // An unpacked plugin or theme package is a whole extension tree.
+        'extension' => ['extension-staging', 32],
+        'update' => ['updates/downloads', 2],
     ];
 
     private const UUID = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
-
-    /** Staging workspaces are flat; anything deeper is not one of ours. */
-    private const MAXIMUM_DEPTH = 2;
 
     private const TYPE_MASK = 0170000;
 
@@ -61,14 +62,14 @@ final class ArchiveTempCleaner
         $cutoff = time() - $olderThanSeconds;
         $entries = [];
 
-        foreach (self::ROOTS as $kind => $directory) {
+        foreach (self::ROOTS as $kind => [$directory, $maximumDepth]) {
             $root = storage_path('app'.DIRECTORY_SEPARATOR.$directory);
 
             if ($this->lstat($root) === null) {
                 continue;
             }
 
-            $blocked = $this->rootProblem($root);
+            $blocked = $this->rootProblem($root, $directory);
 
             if ($blocked !== null) {
                 $entries[] = $this->entry($kind, $root, self::SKIP, $blocked);
@@ -87,7 +88,7 @@ final class ArchiveTempCleaner
             $activity = $kind === 'import' && $names !== [] ? $this->importActivity() : null;
 
             foreach ($names as $name) {
-                $entries[] = $this->inspect($kind, $root, $name, $cutoff, $activity);
+                $entries[] = $this->inspect($kind, $root, $name, $cutoff, $activity, $maximumDepth);
             }
         }
 
@@ -144,7 +145,7 @@ final class ArchiveTempCleaner
     /**
      * @return array{kind:string,path:string,action:string,reason:string,files:int,bytes:int,modified_at:?int,identity:?string}
      */
-    private function inspect(string $kind, string $root, string $name, int $cutoff, ?string $activity): array
+    private function inspect(string $kind, string $root, string $name, int $cutoff, ?string $activity, int $maximumDepth): array
     {
         $path = $root.DIRECTORY_SEPARATOR.$name;
         $stat = $this->lstat($path);
@@ -162,7 +163,7 @@ final class ArchiveTempCleaner
             return $this->entry($kind, $path, self::SKIP, 'resolves outside its staging root');
         }
 
-        $contents = $this->measure($path);
+        $contents = $this->measure($path, $maximumDepth);
 
         if ($contents['problem'] !== null) {
             return $this->entry($kind, $path, self::SKIP, $contents['problem'], $contents);
@@ -190,7 +191,7 @@ final class ArchiveTempCleaner
      * The root must be the real directory this application stages into, not
      * a link to somewhere else that merely has the right name.
      */
-    private function rootProblem(string $root): ?string
+    private function rootProblem(string $root, string $directory): ?string
     {
         $stat = $this->lstat($root);
 
@@ -200,7 +201,7 @@ final class ArchiveTempCleaner
 
         $storage = realpath(storage_path('app'));
 
-        if ($storage === false || realpath($root) !== $storage.DIRECTORY_SEPARATOR.basename($root)) {
+        if ($storage === false || realpath($root) !== $storage.DIRECTORY_SEPARATOR.$directory) {
             return 'the staging root resolves outside application storage';
         }
 
@@ -236,7 +237,7 @@ final class ArchiveTempCleaner
     /**
      * @return array{files:int,bytes:int,newest:int,problem:?string}
      */
-    private function measure(string $directory, int $depth = 1): array
+    private function measure(string $directory, int $maximumDepth, int $depth = 1): array
     {
         $stat = $this->lstat($directory);
         $names = $this->children($directory);
@@ -246,7 +247,9 @@ final class ArchiveTempCleaner
             return array_merge($summary, ['problem' => 'could not be read']);
         }
 
-        if ($depth > self::MAXIMUM_DEPTH) {
+        // Workspaces are only as deep as their kind writes; anything deeper is
+        // not one of ours.
+        if ($depth > $maximumDepth) {
             return array_merge($summary, ['problem' => 'is nested deeper than a staging workspace']);
         }
 
@@ -267,7 +270,7 @@ final class ArchiveTempCleaner
                 return array_merge($summary, ['problem' => 'contains a symbolic link or special file']);
             }
 
-            $nested = $this->measure($path, $depth + 1);
+            $nested = $this->measure($path, $maximumDepth, $depth + 1);
             $summary['files'] += $nested['files'];
             $summary['bytes'] += $nested['bytes'];
             $summary['newest'] = max($summary['newest'], $nested['newest']);

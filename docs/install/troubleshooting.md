@@ -32,6 +32,7 @@ Find the message or symptom you see. For the step-by-step guides, see
 | What you see | Usual cause | What to do |
 |---|---|---|
 | `KomaEngine cannot start: vendor/autoload.php is missing.`, or `Failed opening required '.../vendor/autoload.php'` | The folder came from GitHub's **Source code** download or a Git checkout. Neither includes `vendor/` or the built assets. | Download the release ZIP, `komaengine-YYYYMMDD-HHMMSS.zip`, from the [download page](https://komaengine.com/download/) and install it instead. To work on KomaEngine's own code, follow [Local development](local.md). |
+| On an Ubuntu server, the site stops answering after a reboot, `apache2.service` is failed, or Nginx logs `bind() to 0.0.0.0:80 failed (98: Address already in use)` | Apache is installed next to Nginx, and the two compete for port 80. Ubuntu's `php` package pulls Apache in; earlier versions of the [Ubuntu guide](ubuntu-vps.md) installed it. | Remove Apache, then restart Nginx: `sudo apt purge apache2 apache2-bin apache2-data apache2-utils libapache2-mod-php8.3`, then `sudo systemctl reset-failed` and `sudo systemctl restart nginx`. PHP and PHP-FPM stay installed. |
 | Your old site, a host placeholder page, or a file listing instead of KomaEngine | The domain still serves `httpdocs` or `public_html`. | Set the domain's document root to `komaengine/public` in the control panel. |
 | The installer's **Web document root** check is not ready | Same as above, or the root points at `komaengine` instead of `komaengine/public`. | Point it at `komaengine/public` exactly. See [Wrong document root](#wrong-document-root). |
 | `Composer detected issues in your platform: Your Composer dependencies require a PHP version ">= 8.3.0"` | The domain, or the terminal, uses an older PHP. | Choose PHP 8.3, 8.4, or 8.5 for the domain in the panel. In the terminal, run commands with the full path to the newer PHP; your panel guide lists it. |
@@ -72,6 +73,17 @@ existing site unless you accept losing sessions and encrypted values.
 - In Docker, inspect `docker compose --env-file <file> logs migrate db`.
 - A failed migration or role seed does not write `installed_at`; correct the
   cause and retry the installer.
+- A plugin whose database update fails when you enable it stays disabled, and
+  **Admin → Plugins** shows the error under it. Correct the cause (often a
+  newer plugin version) and enable it again; it carries on from the update
+  that failed.
+- **Database tables** failing in doctor or **System → Health** after you
+  copied in a plugin update means that plugin's migrations have not run. Run
+  `php artisan migrate --force` once, or disable and enable the plugin.
+- On MySQL or MariaDB, a backup that stops with "requires every base table to
+  use InnoDB" names the tables to convert. Convert them
+  (`ALTER TABLE <name> ENGINE=InnoDB`) after taking a database dump of your
+  own, or ask the plugin's author.
 
 ## Permissions and storage link
 
@@ -154,10 +166,13 @@ minute or the Docker `scheduler` service is healthy. On Ubuntu, also inspect
 
 ## Archive staging residue
 
-Imports and exports remove their own staging workspace. One that was killed
-outright (out of memory, host reboot, `kill -9`) cannot, and leaves a
-UUID-named directory under `storage/app/archive-import-temp/` or
-`storage/app/archive-temp/`.
+Archive imports and exports and extension installs remove their own staging
+workspace. One that was killed outright (out of memory, host reboot,
+`kill -9`) cannot, and leaves a UUID-named directory under
+`storage/app/archive-import-temp/`, `storage/app/archive-temp/`, or
+`storage/app/extension-staging/`. A one-click update keeps its download and
+database copy in `storage/app/updates/<id>/` instead; this command does not
+touch them.
 
 ```bash
 php artisan koma:archive-temp:clean            # preview; changes nothing
@@ -165,13 +180,65 @@ php artisan koma:archive-temp:clean --force    # delete what the preview listed
 ```
 
 In Docker, run it in the app container as `www-data`, as for `koma:doctor`.
-The command only considers UUID-named directories directly inside those two
+The command only considers UUID-named directories directly inside those
 directories that nothing has touched for `--older-than-days` (default 7,
 minimum 1). It leaves every import workspace alone while an archive import is
 running or when it cannot tell, refuses symbolic links and unexpected contents,
 and checks each workspace again immediately before deleting it. It never looks at retained
 source archives under `storage/app/private/`; discard those from the import
 screen. It is not scheduled: run it when disk usage or the preview says so.
+
+## One-click update stopped or rolled back
+
+Run `php artisan koma:update:status`. It prints the update's phase, the last
+error, and its latest journal steps; `storage/app/updates/state.json` holds
+the whole journal while the update is under way, and `last.json` beside it
+once it has ended. Find the last step below; `resumed` lines only say that a
+run carried on after the one before it stopped.
+
+- **`failed` after `checked`, `downloaded`, `extracting`, `extracted`, or
+  `verified`:** staging stopped and removed what it unpacked; the site was
+  never touched. The error says why: the site stopped being eligible (fix the
+  condition **Updates** shows), the manifest or download did not verify
+  (check again later; do not work around it), or a folder named
+  `komaengine.next-<version>` already exists beside the site (move it away).
+  Then start the update again.
+- **`failed` after a switch step (`checked_again` to `switched`):** the
+  switch was undone: the site, `storage/`, and the database are back where
+  they were, the staged folder is removed, and maintenance is off. A
+  `komaengine.previous-<version>` folder that already exists stops the switch
+  before anything changes; move it elsewhere first.
+- **`rolled_back`, then `reported`:** the new version failed to finish, the
+  database copy was restored if migrations had started, and the previous
+  version runs again. The failed version is kept as
+  `komaengine.failed-<version>`; its `storage/logs/` stays with the site, so
+  read the site's own log for the migration or doctor error.
+- **`rolled_back_by_guard`, then `reported`:** the new version could not
+  start at all (the error says why, often a PHP fatal error), so `php
+  artisan` rolled it back on its third try. Nothing had touched the
+  database. The new version is kept as `komaengine.failed-<version>`.
+- **`rolled_back` but not `reported`:** the old version reports on its next
+  cron run. If cron does not run, see
+  [Scheduled chapters do not publish](#scheduled-chapters-do-not-publish).
+- **`failed` or `rolled_back` with "The update stopped twice at …":** two
+  runs in a row were cut off at that step (often a host's time or memory
+  limit for cron jobs), so the updater undid the switch or rolled back
+  instead of trying a third time. Raise the limit, or update by hand.
+- **The phase is still `switching`, `finishing`, or `rolling_back` a few
+  minutes later:** the next cron run carries on from the last step by itself.
+  If the phase does not move, the last step is `rollback_stopped`, or the
+  site folder is missing, the site stays in maintenance: follow
+  [Finish or undo an update by hand](recovery.md#finish-or-undo-an-update-by-hand).
+- **An automatic patch update did not happen:** it runs at 03:00 in the
+  site's time zone and only when update checks are on, every condition on
+  **Updates** passes, the daily check has found a newer *patch* release (a
+  minor or major one waits for an administrator), and that version was not
+  already tried automatically. The site's log has one line from each night's
+  run saying which of these stopped it.
+- **A `storage.recreated-<time>` folder:** while a cut-off update had
+  `storage/` in the other folder, something wrote a new `storage/` in the
+  site (a log line or a page view). The updater set it aside so the real one
+  could come back; read its log, then delete it.
 
 ## Logs
 

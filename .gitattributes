@@ -6,6 +6,12 @@
 *.md diff=markdown
 *.php diff=php
 
+# Signed documents: the signature covers the exact bytes, so Git must not
+# change their line endings or flag their whitespace.
+/website/data/signed/** -text -whitespace
+/website/tests/fixtures/signed/** -text -whitespace
+
 /.github export-ignore
-CHANGELOG.md export-ignore
+# Anchored: vendored packages under extensions/ keep their own changelogs.
+/CHANGELOG.md export-ignore
 .styleci.yml export-ignore

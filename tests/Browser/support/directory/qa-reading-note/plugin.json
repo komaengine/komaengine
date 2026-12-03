@@ -1,0 +1,12 @@
+{
+    "name": "QA Reading Note",
+    "slug": "qa-reading-note",
+    "version": "1.0.0",
+    "description": "Browser QA fixture offered by the local directory: keeps a note beside each chapter.",
+    "author": "KomaEngine",
+    "requires": {
+        "koma": "1.0.0"
+    },
+    "class": "KomaQa\\ReadingNote\\QaReadingNotePlugin",
+    "entry": "qa-reading-note.php"
+}

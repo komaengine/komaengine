@@ -3,10 +3,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$ROOT/scripts/release/image-lock.env"
 SOURCE_REF="${KOMA_TEST_SOURCE_COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
 TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/koma-browser-qa.XXXXXX")"
 RUN_ID="$(openssl rand -hex 6)"
 APP_IMAGE="koma-browser-app-${RUN_ID}:local"
+# The exact image plus the browser fixture plugin; only the QA stacks run it.
+QA_APP_IMAGE="koma-browser-qa-app-${RUN_ID}:local"
 RUNNER_IMAGE="koma-browser-runner-${RUN_ID}:local"
 COMPOSE_FILE="$ROOT/tests/Browser/docker-compose.yml"
 ARTIFACT_ROOT="${KOMA_BROWSER_ARTIFACT_ROOT:-$ROOT/storage/framework/testing/browser-qa/$RUN_ID}"
@@ -26,8 +29,10 @@ usage() {
     cat <<'EOF'
 Usage: tests/Release/browser-qa-smoke.sh [--source-ref HASH] [--project NAME]
 
-Builds an exact Git revision, then runs browser installation and core publishing
-journeys against fresh disposable MariaDB/storage for Chromium, Firefox, and
+Builds an exact Git revision, then runs browser installation, core publishing,
+and plugin directory journeys (against a directory signed for this run and
+served on each stack's own network) on fresh disposable MariaDB/storage for
+Chromium, Firefox, and
 WebKit at desktop and phone viewports. Repeat --project to run a subset.
 EOF
 }
@@ -124,7 +129,7 @@ cleanup() {
         cleanup_project "$compose_project" "$env_file"
     done
 
-    docker image rm -f "$RUNNER_IMAGE" "$APP_IMAGE" >/dev/null 2>&1 || true
+    docker image rm -f "$RUNNER_IMAGE" "$QA_APP_IMAGE" "$APP_IMAGE" >/dev/null 2>&1 || true
     rm -rf -- "$TEMP_ROOT"
 }
 
@@ -179,6 +184,73 @@ if [[ "$TRUSTED_BUILD" == true ]]; then
 fi
 docker build --tag "$APP_IMAGE" "${build_args[@]}" "$TEMP_ROOT/source"
 
+STEP='local signed directory'
+# The plugin directory journey installs from a directory index signed for this
+# run only: a throwaway CA and certificate for komaengine.com (served on each
+# stack's own network), a throwaway Ed25519 key, and a package built from an
+# exact commit of a throwaway repository with the release tooling.
+DIRECTORY_ROOT="$TEMP_ROOT/directory"
+mkdir -p "$DIRECTORY_ROOT/tls" "$DIRECTORY_ROOT/site/directory" "$DIRECTORY_ROOT/site/downloads" "$DIRECTORY_ROOT/packages"
+mkdir -m 0700 "$DIRECTORY_ROOT/keys"
+openssl req -x509 -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -keyout "$DIRECTORY_ROOT/tls/ca.key" \
+    -subj '/CN=KomaEngine browser QA CA' -days 2 -out "$DIRECTORY_ROOT/tls/ca.pem" 2>/dev/null
+openssl req -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -keyout "$DIRECTORY_ROOT/tls/site.key" \
+    -subj '/CN=komaengine.com' -out "$DIRECTORY_ROOT/tls/site.csr" 2>/dev/null
+printf 'subjectAltName=DNS:komaengine.com\nextendedKeyUsage=serverAuth\n' > "$DIRECTORY_ROOT/tls/ext"
+openssl x509 -req -in "$DIRECTORY_ROOT/tls/site.csr" -CA "$DIRECTORY_ROOT/tls/ca.pem" -CAkey "$DIRECTORY_ROOT/tls/ca.key" \
+    -CAcreateserial -days 2 -extfile "$DIRECTORY_ROOT/tls/ext" -out "$DIRECTORY_ROOT/tls/site.pem" 2>/dev/null
+rm -f "$DIRECTORY_ROOT/tls/ca.key"
+chmod 644 "$DIRECTORY_ROOT/tls/site.pem" "$DIRECTORY_ROOT/tls/site.key" "$DIRECTORY_ROOT/tls/ca.pem"
+mkdir -p "$DIRECTORY_ROOT/repo/extensions/plugins"
+cp -R "$ROOT/tests/Browser/support/directory/qa-reading-note" "$DIRECTORY_ROOT/repo/extensions/plugins/"
+mkdir -p "$DIRECTORY_ROOT/repo/extensions/themes"
+cp -R "$ROOT/tests/Browser/support/directory/qa-paper" "$DIRECTORY_ROOT/repo/extensions/themes/"
+git -C "$DIRECTORY_ROOT/repo" init -q
+git -C "$DIRECTORY_ROOT/repo" add -A
+GIT_AUTHOR_DATE='2026-11-24T00:00:00Z' GIT_COMMITTER_DATE='2026-11-24T00:00:00Z' \
+    git -C "$DIRECTORY_ROOT/repo" -c user.name='Browser QA' -c user.email='browser-qa@example.invalid' \
+    -c commit.gpgsign=false commit -q -m 'QA directory package'
+"$ROOT/scripts/release/package-extension.sh" --repository "$DIRECTORY_ROOT/repo" \
+    --source-ref "$(git -C "$DIRECTORY_ROOT/repo" rev-parse HEAD)" \
+    --path extensions/plugins/qa-reading-note --output "$DIRECTORY_ROOT/packages" >/dev/null
+"$ROOT/scripts/release/package-extension.sh" --repository "$DIRECTORY_ROOT/repo" \
+    --source-ref "$(git -C "$DIRECTORY_ROOT/repo" rev-parse HEAD)" \
+    --path extensions/themes/qa-paper --output "$DIRECTORY_ROOT/packages" >/dev/null
+cp "$ROOT/tests/Browser/support/directory/qa-paper-1.0.0-preview.png" "$DIRECTORY_ROOT/packages/"
+printf '%s\n' '{"packages": [' \
+    '{"type": "plugin", "slug": "qa-reading-note", "version": "1.0.0", "homepage": "https://komaengine.com/"},' \
+    '{"type": "theme", "slug": "qa-paper", "version": "1.0.0", "homepage": "https://komaengine.com/", "preview": "qa-paper-1.0.0-preview.png"}' \
+    ']}' > "$DIRECTORY_ROOT/directory.json"
+"$ROOT/scripts/release/write-directory-index.sh" --source "$DIRECTORY_ROOT/directory.json" \
+    --packages "$DIRECTORY_ROOT/packages" --serial 1 --output "$DIRECTORY_ROOT/index.json" >/dev/null
+"$ROOT/scripts/release/koma-sign.sh" keygen "$DIRECTORY_ROOT/keys/qa-directory.key" > "$DIRECTORY_ROOT/keygen.txt"
+"$ROOT/scripts/release/koma-sign.sh" sign "$DIRECTORY_ROOT/keys/qa-directory.key" "$DIRECTORY_ROOT/index.json" >/dev/null
+cp "$DIRECTORY_ROOT/index.json" "$DIRECTORY_ROOT/index.json.sig" "$DIRECTORY_ROOT/site/directory/"
+cp "$DIRECTORY_ROOT/packages/qa-reading-note-1.0.0.zip" "$DIRECTORY_ROOT/packages/qa-paper-1.0.0.zip" \
+    "$DIRECTORY_ROOT/packages/qa-paper-1.0.0-preview.png" "$DIRECTORY_ROOT/site/downloads/"
+chmod -R a+rX "$DIRECTORY_ROOT/site"
+rm -rf "$DIRECTORY_ROOT/keys"
+
+STEP='browser fixture plugin layer'
+# Every container boots enabled plugins, so the browser fixture plugins (a
+# locked chapter, a plugin admin page, the run's directory key) are added to
+# the image the stacks run rather than copied into one container, with the
+# run's throwaway CA in the system trust store. The exact image above stays as
+# built.
+mkdir -p "$TEMP_ROOT/fixture-context/plugins"
+cp -R "$ROOT/tests/Browser/support/plugins/." "$TEMP_ROOT/fixture-context/plugins/"
+printf '{"key_id": "%s", "public_key": "%s"}\n' \
+    "$(sed -n 's/^key_id: //p' "$DIRECTORY_ROOT/keygen.txt")" \
+    "$(sed -n 's/^public_key: //p' "$DIRECTORY_ROOT/keygen.txt")" \
+    > "$TEMP_ROOT/fixture-context/plugins/qa-directory-trust/trusted-key.json"
+cp "$DIRECTORY_ROOT/tls/ca.pem" "$TEMP_ROOT/fixture-context/koma-qa-ca.crt"
+docker build --tag "$QA_APP_IMAGE" --file - "$TEMP_ROOT/fixture-context" <<DOCKERFILE
+FROM $APP_IMAGE
+COPY plugins/ /var/www/html/plugins/
+COPY koma-qa-ca.crt /usr/local/share/ca-certificates/koma-qa-ca.crt
+RUN update-ca-certificates >/dev/null
+DOCKERFILE
+
 STEP='browser runner image build'
 mkdir -p "$TEMP_ROOT/runner-context/tests"
 cp "$ROOT/package.json" "$ROOT/package-lock.json" "$ROOT/playwright.config.js" "$TEMP_ROOT/runner-context/"
@@ -201,12 +273,15 @@ for project in "${PROJECTS[@]}"; do
     mkdir -p "$artifact_directory"
     umask 077
     {
-        printf 'KOMA_QA_APP_IMAGE=%s\n' "$APP_IMAGE"
+        printf 'KOMA_QA_APP_IMAGE=%s\n' "$QA_APP_IMAGE"
         printf 'KOMA_QA_APP_KEY=%s\n' "$application_key"
         printf 'KOMA_QA_APP_URL=%s\n' "$app_url"
         printf 'KOMA_QA_APP_PORT=%s\n' "$port"
         printf 'KOMA_QA_DB_PASSWORD=%s\n' "$database_password"
         printf 'KOMA_QA_DB_ROOT_PASSWORD=%s\n' "$database_root_password"
+        printf 'KOMA_QA_PHP_CLI_IMAGE=%s\n' "$KOMA_PHP_84_CLI_IMAGE"
+        printf 'KOMA_QA_DIRECTORY_SITE=%s\n' "$DIRECTORY_ROOT/site"
+        printf 'KOMA_QA_DIRECTORY_TLS=%s\n' "$DIRECTORY_ROOT/tls"
     } > "$env_file"
     chmod 600 "$env_file"
 
@@ -274,6 +349,30 @@ for project in "${PROJECTS[@]}"; do
         --volume "$artifact_directory:/artifacts" \
         "$RUNNER_IMAGE" \
         tests/Browser/release.spec.js \
+        --project="$project"
+
+    STEP="$project plugin directory journey"
+    docker run --rm \
+        --init \
+        --ipc=host \
+        --add-host=hostmachine:host-gateway \
+        --env "KOMA_BROWSER_BASE_URL=$app_url" \
+        --env KOMA_BROWSER_OUTPUT_DIR=/artifacts/directory \
+        --volume "$artifact_directory:/artifacts" \
+        "$RUNNER_IMAGE" \
+        tests/Browser/core/plugin-directory.spec.js \
+        --project="$project"
+
+    STEP="$project theme directory journey"
+    docker run --rm \
+        --init \
+        --ipc=host \
+        --add-host=hostmachine:host-gateway \
+        --env "KOMA_BROWSER_BASE_URL=$app_url" \
+        --env KOMA_BROWSER_OUTPUT_DIR=/artifacts/theme-directory \
+        --volume "$artifact_directory:/artifacts" \
+        "$RUNNER_IMAGE" \
+        tests/Browser/core/theme-directory.spec.js \
         --project="$project"
 
     STEP="$project operational doctor"

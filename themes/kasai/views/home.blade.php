@@ -45,6 +45,7 @@
             </div>
 
             @if ($latest->isNotEmpty())
+                @php($badges = \App\Support\Koma::chapterBadges($latest))
                 <div class="update-feed">
                     @foreach ($latest as $chapter)
                         <a class="update-row" href="{{ route('reader', [$chapter->series, $chapter->displayNumber()]) }}">
@@ -58,6 +59,7 @@
                             <span class="update-copy">
                                 <strong>{{ $chapter->series->title }}</strong>
                                 <span>Chapter {{ $chapter->displayNumber() }}{{ $chapter->title ? ' · '.$chapter->title : '' }}</span>
+                                <x-chapter-badges :labels="$badges[$chapter->id] ?? []" />
                             </span>
                             <time datetime="{{ $chapter->published_at?->toIso8601String() }}" title="{{ \App\Support\Koma::formatDateTime($chapter->published_at) }}">{{ \App\Support\Koma::timeAgo($chapter->published_at) }}</time>
                             <span class="update-arrow" aria-hidden="true">→</span>

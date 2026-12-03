@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Engine\Extensions\DirectoryPreviews;
 use App\Engine\Themes\ThemeManager;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -65,6 +67,46 @@ class ThemeAssetController extends Controller
         abort_if($absolute === null, Response::HTTP_NOT_FOUND);
 
         return $this->fileResponse($absolute, 'private, max-age=3600', sandbox: true);
+    }
+
+    /**
+     * A directory theme's preview image, fetched and checked by the server
+     * (see DirectoryPreviews), so the browser never loads komaengine.com.
+     */
+    public function directoryPreview(string $sha256, DirectoryPreviews $previews): BinaryFileResponse
+    {
+        Gate::authorize('manage_themes');
+
+        $absolute = $previews->stored($sha256);
+
+        abort_if($absolute === null, Response::HTTP_NOT_FOUND);
+
+        return $this->fileResponse($absolute, 'private, max-age=3600', sandbox: true);
+    }
+
+    /** Themes → Live preview: render this theme on the site for this administrator only. */
+    public function startLivePreview(Request $request, string $theme, ThemeManager $themes): RedirectResponse
+    {
+        Gate::authorize('manage_themes');
+
+        $manifest = $themes->discover()[$theme] ?? null;
+
+        if ($manifest === null || ! $themes->preview($theme)) {
+            return redirect()->route('admin.themes')->with('error', 'That theme is missing or is not compatible with this server.');
+        }
+
+        $request->session()->put(ThemeManager::PREVIEW_SESSION_KEY, $theme);
+
+        return redirect('/');
+    }
+
+    public function stopLivePreview(Request $request): RedirectResponse
+    {
+        Gate::authorize('manage_themes');
+
+        $request->session()->forget(ThemeManager::PREVIEW_SESSION_KEY);
+
+        return redirect()->route('admin.themes')->with('status', 'Live preview ended.');
     }
 
     protected function fileResponse(string $absolute, string $cacheControl, bool $sandbox = false): BinaryFileResponse

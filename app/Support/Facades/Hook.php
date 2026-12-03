@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static bool hasFilter(string $hook)
  * @method static void doAction(string $hook, mixed ...$args)
  * @method static mixed applyFilters(string $hook, mixed $value, mixed ...$args)
+ * @method static array<int, callable> filterCallbacks(string $hook)
  *
  * @see \App\Engine\Hooks\HookManager
  */

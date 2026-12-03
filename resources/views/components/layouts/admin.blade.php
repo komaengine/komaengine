@@ -30,12 +30,18 @@
         'admin.users' => 'Users & Roles',
         'admin.api-tokens' => 'API Access',
         'admin.themes' => 'Themes',
+        'admin.themes.add' => 'Add themes',
+        'admin.themes.upload' => 'Upload a theme',
         'admin.plugins' => 'Plugins',
         'admin.plugins.hooks' => 'Plugins',
+        'admin.plugins.add' => 'Add plugins',
+        'admin.plugins.upload' => 'Upload a plugin',
         'admin.settings' => 'Settings',
         'admin.health' => 'System Health',
     ];
-    $title = $titles[request()->route()?->getName()] ?? 'Dashboard';
+    $title = $titles[request()->route()?->getName()]
+        ?? app(\App\Engine\Admin\AdminPages::class)->title(request()->route()?->getName())
+        ?? 'Dashboard';
     $primary = [
         ['route' => 'admin.dashboard', 'label' => 'Dashboard', 'match' => ['admin.dashboard', 'admin.updates'], 'can' => null,
          'children' => [
@@ -62,11 +68,24 @@
          'icon' => '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m12 12 8-8"/><path d="m15 7 2 2"/><path d="m18 4 2 2"/>'],
     ];
     $system = [
-        ['route' => 'admin.themes', 'label' => 'Themes', 'match' => 'admin.themes', 'can' => 'manage_themes',
+        ['route' => 'admin.themes', 'label' => 'Themes', 'match' => 'admin.themes*', 'can' => 'manage_themes',
+         'children' => [
+             ['route' => 'admin.themes', 'label' => 'Installed', 'match' => 'admin.themes', 'can' => 'manage_themes'],
+             // KOMA_EXTENSION_INSTALLS=false hides installing altogether.
+             ...(\App\Engine\Extensions\ExtensionInstaller::allowed() ? [
+                 ['route' => 'admin.themes.add', 'label' => 'Add new', 'match' => 'admin.themes.add', 'can' => 'manage_themes'],
+                 ['route' => 'admin.themes.upload', 'label' => 'Upload', 'match' => 'admin.themes.upload*', 'can' => 'manage_themes'],
+             ] : []),
+         ],
          'icon' => '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="M7.5 10h.01M12 7.5h.01M16.5 10h.01"/><path d="M17 15.5c0 1.1-.9 2-2 2h-1.2a1.8 1.8 0 0 1-1.8-1.8c0-.9-.8-1.7-1.7-1.7H7"/>'],
         ['route' => 'admin.plugins', 'label' => 'Plugins', 'match' => 'admin.plugins*', 'can' => 'manage_plugins',
          'children' => [
-             ['route' => 'admin.plugins', 'label' => 'Plugins', 'match' => 'admin.plugins', 'can' => 'manage_plugins'],
+             ['route' => 'admin.plugins', 'label' => 'Installed', 'match' => 'admin.plugins', 'can' => 'manage_plugins'],
+             // KOMA_EXTENSION_INSTALLS=false hides installing altogether.
+             ...(\App\Engine\Extensions\ExtensionInstaller::allowed() ? [
+                 ['route' => 'admin.plugins.add', 'label' => 'Add new', 'match' => 'admin.plugins.add', 'can' => 'manage_plugins'],
+                 ['route' => 'admin.plugins.upload', 'label' => 'Upload', 'match' => 'admin.plugins.upload*', 'can' => 'manage_plugins'],
+             ] : []),
              ['route' => 'admin.plugins.hooks', 'label' => 'Hooks', 'match' => 'admin.plugins.hooks', 'can' => 'manage_plugins'],
          ],
          'icon' => '<path d="M12 2v6"/><path d="M5 8h14"/><path d="M5 8v4a7 7 0 0 0 14 0V8"/><path d="M8 22v-4"/><path d="M16 22v-4"/>'],
@@ -82,6 +101,8 @@
         ['route' => 'admin.health', 'label' => 'Health', 'match' => 'admin.health', 'can' => 'manage_settings',
          'icon' => '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'],
     ];
+    // Plugins may add items through the admin.menu filter; core items stay put.
+    [$primary, $manage, $system] = app(\App\Engine\Admin\AdminMenu::class)->extend($primary, $manage, $system);
     $navigation = [...$primary, ...$manage, ...$system];
     $pendingCommentCount = $user?->can('moderate_comments')
         ? \App\Models\Comment::query()->where('status', \App\Models\Comment::STATUS_PENDING)->count()
@@ -213,6 +234,7 @@
                             <div class="mt-0.5 text-[11px] text-[#8c8f94]">{{ $user?->getRoleNames()->first() ?? 'Staff' }}</div>
                         </div>
                         <a href="{{ url('/') }}" target="_blank" rel="noopener" class="block px-4 py-2 text-[#c3c4c7] hover:bg-[#3c434a] hover:text-white">Visit site</a>
+                        <a href="{{ route('account') }}" class="block px-4 py-2 text-[#c3c4c7] hover:bg-[#3c434a] hover:text-white">Your account</a>
                         @can('manage_settings')
                             <a href="{{ route('admin.settings') }}" class="block px-4 py-2 text-[#c3c4c7] hover:bg-[#3c434a] hover:text-white">Settings</a>
                         @endcan

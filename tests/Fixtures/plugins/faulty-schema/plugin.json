@@ -1,0 +1,13 @@
+{
+    "name": "Faulty Schema Fixture",
+    "slug": "faulty-schema",
+    "version": "1.0.0",
+    "description": "Has a migration that fails, for the plugin migration tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\FaultySchema\\FaultySchemaPlugin",
+    "entry": "faulty-schema.php"
+}

@@ -89,6 +89,53 @@ class AdminNotifier
         ));
     }
 
+    /**
+     * An update finished. An automatic one is sent whenever the
+     * administration email is set, since nobody asked for it on screen.
+     */
+    public function coreUpdated(string $from, string $to, bool $automatic = false): void
+    {
+        $this->send('notify_core_update', fn () => new AdminNotice(
+            subject: 'Updated to '.$to.($automatic ? ' automatically' : ''),
+            lines: [
+                $automatic
+                    ? "KomaEngine installed the patch release {$to} on its own, as automatic patch updates are on, and the site is out of maintenance. It ran {$from} before."
+                    : "KomaEngine updated itself from {$from} to {$to}, and the site is out of maintenance.",
+                'The previous version is kept beside the site, with a copy of the database from just before the update.',
+            ],
+            actionLabel: 'Open Updates',
+            actionUrl: $this->route('admin.updates'),
+        ), $automatic);
+    }
+
+    public function coreUpdateRolledBack(string $from, string $to, string $reason, bool $automatic = false): void
+    {
+        $this->send('notify_core_update', fn () => new AdminNotice(
+            subject: ($automatic ? 'The automatic update to ' : 'The update to ').$to.' failed and was rolled back',
+            lines: [
+                "The update to {$to} failed and was rolled back: {$reason}",
+                "The site runs {$from} again and is out of maintenance.",
+                ...($automatic ? ["{$to} is not tried again automatically. Update now on the Updates page tries it once more."] : []),
+            ],
+            actionLabel: 'Open Updates',
+            actionUrl: $this->route('admin.updates'),
+        ), $automatic);
+    }
+
+    /** An automatic update stopped before it changed the site. */
+    public function automaticUpdateFailed(string $from, string $to, string $reason): void
+    {
+        $this->send('notify_core_update', fn () => new AdminNotice(
+            subject: 'The automatic update to '.$to.' did not go ahead',
+            lines: [
+                "The automatic update from {$from} to {$to} stopped before switching to it: {$reason}",
+                "{$to} is not tried again automatically. Update now on the Updates page tries it once more.",
+            ],
+            actionLabel: 'Open Updates',
+            actionUrl: $this->route('admin.updates'),
+        ), true);
+    }
+
     /** Is anything at all deliverable right now? */
     public function recipient(): ?string
     {
@@ -99,10 +146,11 @@ class AdminNotifier
 
     /**
      * @param  callable(): AdminNotice  $notice
+     * @param  bool  $always  send even with the toggle off
      */
-    protected function send(string $toggle, callable $notice): void
+    protected function send(string $toggle, callable $notice, bool $always = false): void
     {
-        if (! (bool) $this->settings->get($toggle, false)) {
+        if (! $always && ! (bool) $this->settings->get($toggle, false)) {
             return;
         }
 

@@ -47,7 +47,8 @@ maintainer_volume_identity() {
 MAINTAINER_BEFORE="$(maintainer_volume_identity)"
 
 cleanup() {
-    docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+    # -v: MariaDB's data is an anonymous volume, removed with its container.
+    docker rm -f -v "$APP_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$NETWORK" >/dev/null 2>&1 || true
     docker volume rm "$VOLUME" >/dev/null 2>&1 || true
 }

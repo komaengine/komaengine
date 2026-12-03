@@ -29,6 +29,7 @@
             <a href="{{ route('browse') }}">Browse all →</a>
         </div>
         @if ($latest->isNotEmpty())
+            @php($badges = \App\Support\Koma::chapterBadges($latest))
             <div class="updates">
                 @foreach ($latest as $chapter)
                     <a class="update" href="{{ route('reader', [$chapter->series, $chapter->displayNumber()]) }}">
@@ -41,7 +42,7 @@
                         </span>
                         <span class="info">
                             <span class="t">{{ $chapter->series->title }}</span>
-                            <span class="c">Chapter {{ $chapter->displayNumber() }}</span>
+                            <span class="c">Chapter {{ $chapter->displayNumber() }} <x-chapter-badges :labels="$badges[$chapter->id] ?? []" /></span>
                             <span class="time" title="{{ \App\Support\Koma::formatDateTime($chapter->published_at) }}">{{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
                         </span>
                     </a>

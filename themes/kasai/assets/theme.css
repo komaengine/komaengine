@@ -229,13 +229,13 @@ h1, h2, h3 { color: var(--ink); font-family: var(--display); font-weight: 800; l
 .series-about dd { margin: 0; font-weight: 700; text-align: right; }
 
 /* Mature gate */
-.mature-gate-shell { display: grid; min-height: calc(100vh - 205px); place-items: center; padding-block: 45px; }
-.mature-gate-card { position: relative; width: min(100%, 590px); overflow: hidden; padding: 42px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); text-align: center; box-shadow: 0 20px 55px rgba(28,26,24,.1); }
-.mature-gate-card::before { position: absolute; top: 0; right: 0; left: 0; height: 5px; background: var(--accent); content: ''; }
-.mature-gate-mark { display: grid; width: 68px; height: 68px; place-items: center; margin: 0 auto 18px; border-radius: 50%; background: var(--charcoal); color: #fff; font: 800 20px/1 var(--display); box-shadow: 0 0 0 7px var(--accent-soft); }
-.mature-gate-card h1 { margin-bottom: 15px; font-size: clamp(29px,4vw,39px); }
-.mature-gate-card > p:not(.eyebrow) { max-width: 480px; margin-right: auto; margin-left: auto; color: var(--muted); }
-.mature-gate-card .mature-gate-note { color: var(--faint)!important; font-size: 12px; }
+.mature-gate-shell, .chapter-locked-shell { display: grid; min-height: calc(100vh - 205px); place-items: center; padding-block: 45px; }
+.mature-gate-card, .chapter-locked-card { position: relative; width: min(100%, 590px); overflow: hidden; padding: 42px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); text-align: center; box-shadow: 0 20px 55px rgba(28,26,24,.1); }
+.mature-gate-card::before, .chapter-locked-card::before { position: absolute; top: 0; right: 0; left: 0; height: 5px; background: var(--accent); content: ''; }
+.mature-gate-mark, .chapter-locked-mark { display: grid; width: 68px; height: 68px; place-items: center; margin: 0 auto 18px; border-radius: 50%; background: var(--charcoal); color: #fff; font: 800 20px/1 var(--display); box-shadow: 0 0 0 7px var(--accent-soft); }
+.mature-gate-card h1, .chapter-locked-card h1 { margin-bottom: 15px; font-size: clamp(29px,4vw,39px); }
+.mature-gate-card > p:not(.eyebrow), .chapter-locked-card > p:not(.eyebrow) { max-width: 480px; margin-right: auto; margin-left: auto; color: var(--muted); }
+.mature-gate-card .mature-gate-note, .chapter-locked-card .chapter-locked-note { color: var(--faint)!important; font-size: 12px; }
 .mature-gate-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 26px; }
 .mature-gate-actions form { margin: 0; }
 
@@ -398,8 +398,8 @@ h1, h2, h3 { color: var(--ink); font-family: var(--display); font-weight: 800; l
     .chapter-list a { grid-template-columns: 42px minmax(0,1fr) 18px; }
     .chapter-list time { display: none; }
     .private-preview { align-items: flex-start; flex-direction: column; gap: 3px; }
-    .mature-gate-shell { min-height: 0; padding-block: 28px; }
-    .mature-gate-card { padding: 34px 19px; }
+    .mature-gate-shell, .chapter-locked-shell { min-height: 0; padding-block: 28px; }
+    .mature-gate-card, .chapter-locked-card { padding: 34px 19px; }
     .mature-gate-actions { grid-template-columns: 1fr; }
     .comments-shell { padding: 19px 14px; }
     .comment-composer-meta { align-items: stretch; flex-direction: column; }
@@ -433,4 +433,72 @@ h1, h2, h3 { color: var(--ink); font-family: var(--display); font-weight: 800; l
 @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     *, *::before, *::after { scroll-behavior: auto!important; transition-duration: .01ms!important; animation-duration: .01ms!important; animation-iteration-count: 1!important; }
+}
+
+/* A chapter a plugin locked, and plugin badges in chapter lists. The card
+   reuses the age-gate rules above. */
+.chapter-locked-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px; }
+.chapter-locked-panel { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--ink); }
+.chapter-locked-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 22px; font-size: 13.5px; font-weight: 700; }
+.chapter-locked-nav a { color: var(--accent); }
+.chapter-badges .chapter-badge { display: inline-block; margin: 2px 6px 2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--line-soft); color: var(--ink); font-size: 11px; font-weight: 700; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
+
+/* ---------- Theme-neutral classes ----------
+   Plugins and core's account views use these in every theme:
+   koma-button (with koma-button-quiet) and koma-link. */
+.koma-button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 38px; padding: 0 16px; border: 1px solid transparent; border-radius: 9px;
+    background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 800;
+    line-height: 1.1; text-decoration: none; cursor: pointer; transition: background .15s, border-color .15s, filter .15s;
+}
+.koma-button:hover { background: var(--accent-hover); }
+.koma-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.koma-button.koma-button-quiet { border-color: var(--line); background: var(--panel); color: var(--ink); }
+.koma-button.koma-button-quiet:hover { border-color: #c9c0b6; background: #f8f4ee; }
+.koma-link { color: var(--accent); font-weight: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.koma-link:hover { text-decoration-thickness: 2px; }
+
+/* ---------- Account ---------- */
+/* The header's Account link while the reader is on their account pages. */
+.header-actions .ks-button[aria-current="page"] { border-color: var(--accent); color: var(--accent); }
+.mobile-menu-panel a[aria-current="page"] { color: var(--accent); }
+.account-shell { display: grid; gap: 18px; max-width: 720px; margin-inline: auto; padding-block: 36px 56px; }
+.account-head .eyebrow { margin: 0 0 8px; }
+.account-head h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); overflow-wrap: anywhere; }
+.account-head > p:not(.eyebrow) { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.account-card { padding: 26px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);  }
+.account-card h2 { margin: 0 0 16px; font-size: 21px; }
+.account-form { display: grid; gap: 14px; }
+.account-field { display: grid; gap: 6px; }
+.account-field label { color: var(--ink); font-size: 13.5px; font-weight: 700; }
+.account-field label span { color: var(--faint); font-weight: 500; }
+.account-field input {
+    width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--paper); color: var(--ink); font: inherit;
+}
+.account-field input:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.account-field input[aria-invalid="true"] { border-color: #823223; }
+.account-error { margin: 0; color: #823223; font-size: 13px; font-weight: 600; }
+.account-saved { margin: 0 0 16px; padding: 10px 12px; border: 1px solid color-mix(in oklab, var(--accent), white 65%); border-radius: 8px; background: var(--accent-soft); color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.account-hint { margin: 0; color: var(--muted); font-size: 13px; }
+.account-form-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.account-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; margin-bottom: 16px; }
+.account-section-head h2 { margin: 0; }
+.account-section-head > a { font-size: 13.5px; font-weight: 700; }
+.account-empty { margin: 0; color: var(--muted); }
+.account-comments { display: grid; margin: 0; padding: 0; list-style: none; }
+.account-comment { padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.account-comment:first-child { padding-top: 0; border-top: 0; }
+.account-comment-body { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.account-comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin: 6px 0 0; color: var(--faint); font-size: 12.5px; }
+.account-comment-status { font-weight: 700; }
+.account-comment-status.is-pending, .account-comment-status.is-rejected { color: var(--ink); }
+.account-pagination { margin-top: 18px; }
+.account-leave { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+.account-leave form { margin: 0; }
+.account-leave p { margin: 0; color: var(--muted); font-size: 13.5px; }
+@media (max-width: 560px) {
+    .account-shell { padding-block: 22px 40px; }
+    .account-card { padding: 20px; }
 }

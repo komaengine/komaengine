@@ -2,6 +2,7 @@
 
 use App\Branding\SiteBranding;
 use App\Engine\Plugins\PluginManager;
+use App\Engine\Settings\Settings;
 use App\Engine\Themes\ThemeManager;
 use App\Recovery\MySqlSiteBackupDumper;
 use App\Recovery\MySqlSiteBackupRestorer;
@@ -57,6 +58,8 @@ beforeEach(function () {
         'filesystems.disks.local.root' => config('filesystems.disks.local.root'),
         'koma.paths.themes' => config('koma.paths.themes'),
         'koma.paths.plugins' => config('koma.paths.plugins'),
+        'koma.paths.installed_themes' => config('koma.paths.installed_themes'),
+        'koma.paths.installed_plugins' => config('koma.paths.installed_plugins'),
         'koma.release.commit' => config('koma.release.commit'),
         'koma.release.build_id' => config('koma.release.build_id'),
         'koma.release.source_dirty' => config('koma.release.source_dirty'),
@@ -70,6 +73,8 @@ beforeEach(function () {
     $this->privateInputs = $this->recoveryRoot.'/private-inputs';
     $this->themes = $this->recoveryRoot.'/themes';
     $this->plugins = $this->recoveryRoot.'/plugins';
+    $this->installedThemes = $this->recoveryRoot.'/installed/themes';
+    $this->installedPlugins = $this->recoveryRoot.'/installed/plugins';
     File::ensureDirectoryExists($this->publicMedia.'/series');
     File::ensureDirectoryExists($this->privateInputs.'/archive-imports/source');
     File::ensureDirectoryExists($this->themes.'/aozora');
@@ -90,7 +95,11 @@ beforeEach(function () {
         'filesystems.disks.local.root' => $this->privateInputs,
         'koma.paths.themes' => $this->themes,
         'koma.paths.plugins' => $this->plugins,
+        'koma.paths.installed_themes' => $this->installedThemes,
+        'koma.paths.installed_plugins' => $this->installedPlugins,
     ]);
+    app()->forgetInstance(PluginManager::class);
+    app()->forgetInstance(ThemeManager::class);
     DB::purge('sqlite');
     DB::connection('sqlite')->unprepared('create table recovery_fixture (id integer primary key, name text not null)');
     DB::connection('sqlite')->insert('insert into recovery_fixture (name) values (?)', ['captured']);
@@ -480,6 +489,131 @@ test('restores a verified SQLite database and durable inventory into an isolated
         ->and(realpath($target.'/public/storage'))->toBe(realpath($target.'/storage/app/public'))
         ->and(File::exists($target.'/database/.database-client.cnf'))->toBeFalse()
         ->and(glob($this->recoveryRoot.'/.sqlite-restore-target.restore-staging-*'))->toBeEmpty();
+});
+
+test('backs up and restores an enabled plugin with its code and its table', function () {
+    File::copyDirectory(base_path('tests/Fixtures/plugins/keepsake'), $this->plugins.'/keepsake');
+    $plugins = Mockery::mock(PluginManager::class, [app(Settings::class)])->makePartial();
+    $plugins->shouldReceive('enabledSlugs')->andReturn(['keepsake']);
+    app()->instance(PluginManager::class, $plugins);
+    DB::connection('sqlite')->unprepared('create table plugin_keepsake_notes (id integer primary key, body text not null)');
+    DB::connection('sqlite')->insert('insert into plugin_keepsake_notes (body) values (?), (?)', ['first', 'second']);
+    $destination = $this->recoveryRoot.'/plugin-restore';
+    $target = $this->recoveryRoot.'/plugin-restore-target';
+    $migration = 'database/migrations/2026_10_29_000000_create_plugin_keepsake_notes_table.php';
+
+    $backup = recoveryCreator($this->maintenance)->create($destination, $this->secretBundle);
+    recoveryRestorer()->restore($destination, $target, true);
+
+    $extension = collect($backup->manifest['release']['extensions'])->firstWhere('name', 'keepsake');
+    $database = new PDO('sqlite:'.$target.'/database/database.sqlite');
+    expect($extension['kind'])->toBe('plugin')
+        ->and(collect($extension['files'])->pluck('path'))->toContain('release/extensions/plugins/keepsake/'.$migration)
+        ->and(File::get($target.'/release/extensions/plugins/keepsake/'.$migration))
+        ->toBe(File::get(base_path('tests/Fixtures/plugins/keepsake/'.$migration)))
+        ->and($database->query('select body from plugin_keepsake_notes order by id')->fetchAll(PDO::FETCH_COLUMN))
+        ->toBe(['first', 'second']);
+});
+
+test('the Members-only plugin comes back from a backup with its marked chapters', function () {
+    File::copyDirectory(base_path('plugins/members-only'), $this->plugins.'/members-only');
+    $plugins = Mockery::mock(PluginManager::class, [app(Settings::class)])->makePartial();
+    $plugins->shouldReceive('enabledSlugs')->andReturn(['members-only']);
+    app()->instance(PluginManager::class, $plugins);
+    DB::connection('sqlite')->unprepared('create table chapters (id integer primary key)');
+    DB::connection('sqlite')->insert('insert into chapters (id) values (7), (8)');
+    $migration = 'database/migrations/2026_10_29_000000_create_plugin_members_only_chapters_table.php';
+    (require $this->plugins.'/members-only/'.$migration)->up();
+    DB::connection('sqlite')->insert('insert into plugin_members_only_chapters (chapter_id) values (8)');
+    $destination = $this->recoveryRoot.'/members-only-restore';
+    $target = $this->recoveryRoot.'/members-only-restore-target';
+
+    recoveryCreator($this->maintenance)->create($destination, $this->secretBundle);
+    recoveryRestorer()->restore($destination, $target, true);
+
+    $database = new PDO('sqlite:'.$target.'/database/database.sqlite');
+    expect($database->query('select chapter_id from plugin_members_only_chapters')->fetchAll(PDO::FETCH_COLUMN))->toBe([8])
+        ->and(File::get($target.'/release/extensions/plugins/members-only/plugin.json'))
+        ->toBe(File::get(base_path('plugins/members-only/plugin.json')))
+        ->and(File::exists($target.'/release/extensions/plugins/members-only/'.$migration))->toBeTrue();
+});
+
+test('backs up every installed extension, enabled or not, and restores it to the installed root', function () {
+    File::copyDirectory(base_path('tests/Fixtures/plugins/margin-note'), $this->installedPlugins.'/margin-note');
+    File::ensureDirectoryExists($this->installedThemes.'/paper-moon/assets');
+    File::put($this->installedThemes.'/paper-moon/theme.json', json_encode(['slug' => 'paper-moon', 'name' => 'Paper Moon', 'version' => '1.0.0']));
+    File::put($this->installedThemes.'/paper-moon/assets/theme.css', 'body {}');
+    $destination = $this->recoveryRoot.'/installed-backup';
+    $target = $this->recoveryRoot.'/installed-target';
+
+    $backup = recoveryCreator($this->maintenance)->create($destination, $this->secretBundle);
+    $plan = recoveryRestorer()->inspect($destination, $target);
+    recoveryRestorer()->restore($destination, $target, true);
+
+    $records = collect($backup->manifest['release']['extensions']);
+    expect($records->map(fn (array $record) => [$record['kind'], $record['name'], $record['enabled']])->all())->toBe([
+        ['theme', 'aozora', true],
+        ['theme', 'paper-moon', false],
+        ['plugin', 'margin-note', false],
+    ])
+        ->and($records->every(fn (array $record) => array_keys($record) === ['kind', 'name', 'enabled', 'manifest', 'files']))->toBeTrue()
+        ->and(collect($plan->actions)->pluck('target'))->toContain('storage/app/extensions/plugins/margin-note/plugin.json')
+        ->and(File::get($target.'/storage/app/extensions/plugins/margin-note/plugin.json'))
+        ->toBe(File::get(base_path('tests/Fixtures/plugins/margin-note/plugin.json')))
+        ->and(File::get($target.'/storage/app/extensions/themes/paper-moon/assets/theme.css'))->toBe('body {}')
+        ->and(File::exists($target.'/release/extensions/plugins/margin-note/plugin.json'))->toBeTrue()
+        // A bundled extension comes back with the release, not into storage.
+        ->and(File::exists($target.'/storage/app/extensions/themes/aozora'))->toBeFalse()
+        ->and(File::exists($target.'/release/extensions/themes/aozora/theme.json'))->toBeTrue();
+});
+
+test('a backup in the 1.2 layout restores on 1.3, and a plugin 1.3 does not bundle goes to the installed root', function () {
+    // 1.2 had no installed root: a third-party plugin sat in plugins/, and a
+    // backup recorded only enabled extensions.
+    File::copyDirectory(base_path('tests/Fixtures/plugins/keepsake'), $this->plugins.'/keepsake');
+    $plugins = Mockery::mock(PluginManager::class, [app(Settings::class)])->makePartial();
+    $plugins->shouldReceive('enabledSlugs')->andReturn(['keepsake']);
+    app()->instance(PluginManager::class, $plugins);
+    $destination = $this->recoveryRoot.'/layout-12-backup';
+
+    $backup = recoveryCreator($this->maintenance)->create($destination, $this->secretBundle);
+
+    expect(collect($backup->manifest['release']['extensions'])->map(fn (array $record) => [$record['kind'], $record['name'], $record['enabled']])->all())
+        ->toBe([['theme', 'aozora', true], ['plugin', 'keepsake', true]]);
+
+    // Restored by a release that bundles keepsake: only the release copy.
+    recoveryRestorer()->restore($destination, $this->recoveryRoot.'/layout-12-bundled', true);
+    expect(File::exists($this->recoveryRoot.'/layout-12-bundled/release/extensions/plugins/keepsake/plugin.json'))->toBeTrue()
+        ->and(File::exists($this->recoveryRoot.'/layout-12-bundled/storage/app/extensions/plugins/keepsake'))->toBeFalse();
+
+    // Restored by a release that does not bundle it: it goes to the installed root too.
+    File::deleteDirectory($this->plugins.'/keepsake');
+    app()->forgetInstance(PluginManager::class);
+    recoveryRestorer()->restore($destination, $this->recoveryRoot.'/layout-12-installed', true);
+    expect(File::get($this->recoveryRoot.'/layout-12-installed/storage/app/extensions/plugins/keepsake/keepsake.php'))
+        ->toBe(File::get(base_path('tests/Fixtures/plugins/keepsake/keepsake.php')))
+        ->and(File::exists($this->recoveryRoot.'/layout-12-installed/release/extensions/plugins/keepsake/plugin.json'))->toBeTrue();
+});
+
+test('the MySQL backup preflight names every table that is not InnoDB', function () {
+    $preflight = function (Connection $connection): void {
+        $this->assertTransactionalTables($connection);
+    };
+    $mixed = Mockery::mock(Connection::class);
+    $mixed->shouldReceive('select')->once()->andReturn([
+        (object) ['name' => 'plugin_keepsake_legacy', 'engine' => 'MyISAM'],
+        (object) ['name' => 'plugin_keepsake_log', 'engine' => 'Aria'],
+    ]);
+    $innodb = Mockery::mock(Connection::class);
+    $innodb->shouldReceive('select')->once()->andReturn([]);
+    $creator = recoveryCreator($this->maintenance);
+
+    expect(fn () => $preflight->call($creator, $mixed))->toThrow(
+        SiteBackupException::class,
+        'Database backup requires every base table to use InnoDB for a consistent logical snapshot. Convert these tables to InnoDB: plugin_keepsake_legacy (MyISAM), plugin_keepsake_log (Aria).',
+    );
+
+    $preflight->call($creator, $innodb);
 });
 
 test('refuses tampered hashes, manifests, paths, and missing secrets before restore writes', function () {

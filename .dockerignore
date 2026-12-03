@@ -35,3 +35,10 @@ database/*.sqlite3
 .env
 .env.*
 !.env.docker.example
+
+# Directory-only extensions never go into the image (the Dockerfile's COPY
+# list leaves them out too).
+extensions
+# Premium Chapters was once copied into plugins/ by hand; it now comes only
+# from the directory, so a stray copy there never reaches an image.
+plugins/premium-chapters

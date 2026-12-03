@@ -9,7 +9,10 @@ use Illuminate\Support\Facades\Process;
 beforeEach(function () {
     $this->copy = storage_path('framework/testing/no-vendor-'.str()->uuid());
     File::ensureDirectoryExists($this->copy.'/public');
+    File::ensureDirectoryExists($this->copy.'/bootstrap');
     File::copy(base_path('artisan'), $this->copy.'/artisan');
+    // artisan requires the update guard first; a checkout has it.
+    File::copy(base_path('bootstrap/update-guard.php'), $this->copy.'/bootstrap/update-guard.php');
     File::copy(public_path('index.php'), $this->copy.'/public/index.php');
 });
 

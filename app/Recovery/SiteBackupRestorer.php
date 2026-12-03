@@ -2,6 +2,8 @@
 
 namespace App\Recovery;
 
+use App\Engine\Plugins\PluginManager;
+use App\Engine\Themes\ThemeManager;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -11,6 +13,9 @@ use Throwable;
 class SiteBackupRestorer
 {
     private readonly MySqlSiteBackupRestorer $mySqlRestorer;
+
+    /** @var array{plugins: list<string>, themes: list<string>}|null */
+    private ?array $bundled = null;
 
     public function __construct(
         private readonly SiteBackupVerifier $verifier,
@@ -79,6 +84,11 @@ class SiteBackupRestorer
                 $source = $backup->path.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, (string) ($file['path'] ?? ''));
                 $destination = $stage.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $this->targetPathFor($file));
                 $this->copyVerifiedFile($source, $destination, $file);
+
+                $installed = $this->installedTargetFor($file);
+                if ($installed !== null) {
+                    $this->copyVerifiedFile($source, $stage.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $installed), $file);
+                }
             }
 
             // Empty durable directories are meaningful even though they contain
@@ -89,6 +99,8 @@ class SiteBackupRestorer
             // Manga media no longer lives under the public disk, so a backup
             // may hold nothing for it. The public link must still resolve.
             $this->ensureDirectory($stage.'/storage/app/public');
+            $this->ensureDirectory($stage.'/storage/app/extensions/plugins');
+            $this->ensureDirectory($stage.'/storage/app/extensions/themes');
             $this->ensureDirectory($stage.'/storage/framework/cache');
             $this->ensureDirectory($stage.'/storage/framework/views');
             $this->createStorageLink($stage);
@@ -297,6 +309,11 @@ class SiteBackupRestorer
                     'source' => (string) ($file['path'] ?? ''),
                     'target' => $this->targetPathFor($file),
                 ];
+
+                $installed = $this->installedTargetFor($file);
+                if ($installed !== null) {
+                    $actions[] = ['action' => 'copy', 'source' => (string) $file['path'], 'target' => $installed];
+                }
             }
         }
         $actions[] = ['action' => 'rebuild', 'source' => null, 'target' => 'storage/framework/cache'];
@@ -329,6 +346,33 @@ class SiteBackupRestorer
             'secret_bundle' => $this->mapInventoryPath($path, 'secrets/', 'secrets/'),
             default => throw new SiteBackupException('Backup file role is invalid for restore.'),
         };
+    }
+
+    /**
+     * Where an extension file also goes when the restoring release does not
+     * bundle that extension: the installed-extensions root, so the site loads
+     * it from storage as it did before. Bundled extensions come back with the
+     * release, so their files stay only in the release/ reference copy.
+     *
+     * @param  array<string, mixed>  $file
+     */
+    private function installedTargetFor(array $file): ?string
+    {
+        $path = $file['path'] ?? null;
+
+        if (($file['role'] ?? null) !== 'release' || ! is_string($path)
+            || preg_match('#\Arelease/extensions/(plugins|themes)/([a-z0-9][a-z0-9-]*)/(.+)\z#D', $path, $match) !== 1) {
+            return null;
+        }
+
+        $this->bundled ??= [
+            'plugins' => app(PluginManager::class)->bundledSlugs(),
+            'themes' => app(ThemeManager::class)->bundledSlugs(),
+        ];
+
+        return in_array($match[2], $this->bundled[$match[1]], true)
+            ? null
+            : "storage/app/extensions/{$match[1]}/{$match[2]}/{$match[3]}";
     }
 
     private function mapInventoryPath(string $path, string $sourcePrefix, string $targetPrefix): string

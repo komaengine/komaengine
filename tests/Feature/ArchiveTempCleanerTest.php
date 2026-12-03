@@ -283,3 +283,46 @@ test('removal refuses a workspace that was swapped for a link after review', fun
         ->toThrow(RuntimeException::class, 'changed while it was being removed')
         ->and(is_file($workspace.'/media-00000001'))->toBeTrue();
 });
+
+test('stale extension staging and update download workspaces are removed', function () {
+    $extension = stagedArchiveWorkspace('extension-staging', 10, files: [
+        'margin-note/resources/views/partials/deep/note.blade.php' => '<p>note</p>',
+        'margin-note/plugin.json' => '{}',
+    ]);
+    $download = stagedArchiveWorkspace('updates/downloads', 10, files: ['komaengine-1.3.1.zip' => 'zip']);
+    $recentExtension = stagedArchiveWorkspace('extension-staging', 2);
+
+    foreach (['margin-note/resources/views/partials/deep', 'margin-note/resources/views/partials',
+        'margin-note/resources/views', 'margin-note/resources', 'margin-note'] as $directory) {
+        touch($extension.'/'.$directory, time() - (10 * 86400));
+    }
+
+    $report = runArchiveTempCleanup(force: true);
+
+    expect($report['status'])->toBe(0)
+        ->and($report['actions'])->toEqual([
+            $extension => 'removed',
+            $recentExtension => 'skip',
+            $download => 'removed',
+        ])
+        ->and(file_exists($extension))->toBeFalse()
+        ->and(file_exists($download))->toBeFalse()
+        ->and(is_dir($recentExtension))->toBeTrue();
+});
+
+test('an update downloads root reached through a linked parent is left alone', function () {
+    $elsewhere = $this->sandbox.'/outside/updates';
+    $victim = $elsewhere.'/downloads/'.Str::uuid();
+    File::ensureDirectoryExists($victim);
+    File::put($victim.'/komaengine.zip', 'not ours');
+    touch($victim.'/komaengine.zip', time() - (10 * 86400));
+    touch($victim, time() - (10 * 86400));
+    symlink($elsewhere, storage_path('app/updates'));
+
+    $root = storage_path('app/updates/downloads');
+    $report = runArchiveTempCleanup(force: true);
+
+    expect($report['actions'])->toBe([$root => 'skip'])
+        ->and($report['reasons'][$root])->toBe('the staging root resolves outside application storage')
+        ->and(is_file($victim.'/komaengine.zip'))->toBeTrue();
+});

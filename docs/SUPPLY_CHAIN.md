@@ -11,10 +11,10 @@ a download and how the release is produced.
 
 You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 3.0 or newer. Every release is signed by the release workflow running for its
-own tag, so for version `1.1.1`:
+own tag, so for version `1.3.0`:
 
 ```bash
-IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.1.1
+IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.3.0
 ISSUER=https://token.actions.githubusercontent.com
 ```
 
@@ -23,7 +23,7 @@ the release notes when you can, so that what you verify is exactly what you
 pull:
 
 ```bash
-cosign verify ghcr.io/komaengine/komaengine:1.1.1 \
+cosign verify ghcr.io/komaengine/komaengine:1.3.0 \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
 ```
 
@@ -117,13 +117,13 @@ GitHub's OIDC token.
 
 | Purpose | Version |
 |---|---|
-| Front-end build | Node 22.23.4, Debian Bookworm slim |
-| Runtime | PHP 8.4.27 FPM, Debian Bookworm |
-| PHP compatibility tests | PHP 8.3.36, 8.4.27, and 8.5.12 CLI |
-| PHP dependency build | Composer 2.11.2 |
-| Primary database | MariaDB 11.8.9 on Ubuntu Noble |
+| Front-end build | Node 22.23.5, Debian Bookworm slim |
+| Runtime | PHP 8.4.28 FPM, Debian Bookworm |
+| PHP compatibility tests | PHP 8.3.37, 8.4.28, and 8.5.13 CLI |
+| PHP dependency build | Composer 2.11.3 |
+| Primary database | MariaDB 11.8.10 on Ubuntu Noble |
 | Compatibility database | MySQL 8.4.11 |
-| Optional database UI | Adminer 6.1.0 standalone |
+| Optional database UI | Adminer 6.3.1 standalone |
 | Browser QA | Playwright 1.63.0 on Ubuntu Noble |
 | SBOM generator | Syft 1.52.0 |
 | Container vulnerability scan | Trivy 0.74.0 |
@@ -220,6 +220,206 @@ The verifier fails closed on changed artifact bytes, evidence checksums,
 source repository, commit, and build metadata, dependency locks, SBOM hashes,
 or provenance subjects. In GitHub Actions `--source-uri` defaults to the
 repository running the workflow.
+
+## In-app signatures
+
+The Cosign signatures above are the public record of a release, and anyone
+can check them. A site cannot: PHP on a shared host has no way to verify a
+Sigstore bundle. So KomaEngine also signs two small documents with one
+long-lived Ed25519 key, and a site checks those itself with PHP's sodium
+extension before it uses them:
+
+- `https://komaengine.com/releases/update.json` (schema `koma-update-v1`),
+  for one-click core updates, at most 64 KB;
+- `https://komaengine.com/directory/index.json` (schema
+  `koma-directory-v1`), for the plugin and theme directory, at most 1 MB.
+
+Each document has a detached signature beside it, `update.json.sig` and
+`index.json.sig`, of at most 1 KB:
+
+```json
+{"key_id": "0123456789abcdef", "signature": "<base64 Ed25519 signature>"}
+```
+
+The signature covers the document's exact bytes. The key id is the first 16
+hex characters of the SHA-256 of the raw 32-byte public key. The document
+itself is a JSON object that carries:
+
+- `schema`: the schema name above;
+- `serial`: a positive integer that rises with every publication;
+- `generated_at` and `expires_at`: UTC times written as
+  `2026-11-20T00:00:00Z`, at most 45 days apart.
+
+A site refuses a document signed by a key it does not trust, one that does
+not match its signature, one of the wrong schema, an expired one, one issued
+more than five minutes ahead of the site's clock, one with a lower serial
+than the highest the site has accepted for that schema, and anything over
+its size cap. A site records a serial only after it has used the document
+successfully, so a document that fails later cannot lock out the real one.
+Without the sodium extension nothing verifies, and Health and
+`php artisan koma:doctor --mode=operational` say so as a warning.
+
+**Trusted keys.** The public keys are pinned in `config/koma.php` under
+`koma.trust.keys`, key id to base64 public key, so a key reaches a site only
+inside a release. The production key, made November 23, 2026, has key id
+`c00c935ce583eb48` and public key
+`HJhm9z4vbO2wEWA9R2gClK+wS/jkv974SlPRz/5SLLg=`. `KOMA_TRUST_TEST_KEYS` (comma-separated `id:base64`
+pairs) adds keys for tests and rehearsals; it is ignored when `APP_ENV` is
+`production`, and while it is honored Health's Release box says **Test
+signing keys are trusted**.
+
+To rehearse a one-click update on a real test host, `KOMA_TEST_UPDATE_FEED`
+(an `https://` address) stands in for `https://komaengine.com/` for the
+update feed (`releases/latest.json`), the signed manifest
+(`releases/update.json`), and the release ZIP, which must be under its
+`downloads/`. It is also ignored when `APP_ENV` is `production`, and while it
+is honored Updates and Health say **Updates come from a test feed**.
+`tests/Release/self-update-rehearsal-kit.sh --feed-url URL --output DIR`
+builds a candidate, a successor that updates and one that rolls back, signs
+both feeds with a key made for the kit, and writes the steps;
+`write-update-manifest.sh --downloads-url` points a manifest at such a feed.
+The directory is not affected.
+
+**The private key** never enters GitHub, CI, or a server. It stays offline on
+the maintainer's machine in a mode-0600 file, with an offline copy, and
+every signature is made with `scripts/release/koma-sign.sh`, which runs in
+the pinned PHP image with no network and mounts only the key file and the
+document's folder:
+
+```bash
+scripts/release/koma-sign.sh keygen /path/outside/the/repository/koma-signing.key
+scripts/release/koma-sign.sh sign /path/to/koma-signing.key update.json
+scripts/release/koma-sign.sh verify PUBLIC_KEY_BASE64 update.json
+```
+
+`keygen` refuses to overwrite a file and prints only the key id and the
+public key. `sign` writes `<file>.sig` and refuses a key file that other
+users can read. `verify` checks `<file>.sig` against a public key.
+
+**Rotation.** A signature file holds one signature, so a new key replaces
+the old one in steps: pin the new public key beside the old one in a
+release; keep signing with the old key until the releases that trust only
+the old key are no longer supported; then sign with the new key; and remove
+the old key in a later release. A site on a release that predates a key
+cannot verify documents signed by it, so it keeps updating by hand until it
+reaches a release that pins the new key.
+
+## Publishing an update or a directory package
+
+Every step below runs on the maintainer's machine. The scripts run their PHP
+in the pinned PHP image with no network, and none of them signs: signing is
+always a separate command the maintainer runs with the offline key, and the
+signed pair is then committed to `website/data/signed/` and deployed with the
+website. Packages are uploaded to `https://komaengine.com/downloads/` with
+`website/deploy/site.sh upload`, which refuses to replace a file of the same
+name with other bytes.
+
+**A directory package.** Extensions offered only through the directory live
+in `extensions/plugins/<slug>/` or `extensions/themes/<slug>/`, outside the
+release ZIP and image. Build the package from the exact commit:
+
+```bash
+scripts/release/package-extension.sh --source-ref FULL_COMMIT \
+  --path extensions/plugins/premium-chapters --output /safe/output/packages
+```
+
+It checks the manifest (the slug matches the folder, `version` is `x.y.z`,
+`requires.koma` is present, and a plugin's `entry` exists) and the contents:
+no `.env` file, no
+string shaped like a live Stripe key or webhook secret anywhere or like a test
+key outside a vendored package's documentation, and a bundled Composer
+`vendor/` that matches `composer.lock` exactly with no development packages.
+It leaves out a top-level `tests/` folder, which stays in the repository for
+Community's test suite. It then writes `premium-chapters-<version>.zip` with one root folder, so the
+same commit always gives the same bytes. A published file is never replaced,
+so a changed package always needs a new version. List the package in `website/data/directory.json`
+(`type`, `slug`, `version`, `homepage`, and for a theme an optional `preview`
+image beside the packages), then write the index with the next serial:
+
+```bash
+scripts/release/write-directory-index.sh --source website/data/directory.json \
+  --packages /safe/output/packages --serial NEXT_SERIAL --output /safe/output/index.json
+```
+
+**A core update.** After a release is published, write the manifest for its
+release ZIP (the same bytes as the GitHub release asset):
+
+```bash
+scripts/release/write-update-manifest.sh --zip /path/to/komaengine-YYYYMMDD-HHMMSS.zip \
+  --version X.Y.Z --min-from X.Y.Z \
+  --release-url https://github.com/komaengine/komaengine/releases/tag/vX.Y.Z \
+  --serial NEXT_SERIAL --output /safe/output/update.json
+```
+
+`--min-from` is the oldest installed version that may update to this one in
+one step. The script refuses a ZIP whose `VERSION` or build metadata is for
+another version, and takes the minimum PHP version from its `composer.json`.
+
+**Sign, check, and publish.** Each serial must be higher than the last one
+published for that document; sites refuse a lower one. Both documents expire
+30 days after they are written, so the index is re-signed at least monthly
+even when nothing changed.
+
+```bash
+KOMA_SIGNING_KEY=/absolute/path/to/koma-signing.key
+scripts/release/koma-sign.sh sign "$KOMA_SIGNING_KEY" /safe/output/index.json
+scripts/release/koma-sign.sh verify PINNED_PUBLIC_KEY /safe/output/index.json
+cp /safe/output/index.json /safe/output/index.json.sig website/data/signed/directory/
+website/deploy/site.sh upload /safe/output/packages/premium-chapters-1.0.0.zip
+website/check.sh
+website/deploy/site.sh deploy
+```
+
+The update manifest goes to `website/data/signed/releases/` the same way, and
+its ZIP is uploaded with `site.sh upload` before the deploy. Upload packages
+before deploying the documents that name them, so no site sees a document
+whose download is missing.
+
+Give the key file as an absolute path. A relative one such as
+`../koma-signing.key` resolves against the current folder, which is not the
+repository root when you work from a Git worktree.
+
+**Serials.** Both documents use the signing date and a two-digit count for
+that day, `YYYYMMDDNN`: the first document signed on December 9, 2026 is
+`2026120901`, a second that day `2026120902`. That keeps every serial above
+the last one published for the document, whichever key signed it, and makes
+each one say when it was made.
+
+**Re-signing every four weeks.** A document 30 days old is expired and every
+site refuses it: Updates then shows no verified release, and Add new cannot
+list the directory, until a fresh document is deployed. So both documents
+are re-signed every four weeks, even when nothing changed, with the next
+serial. For the update manifest, write it again for the same release ZIP and
+keep its original release date, which otherwise defaults to the signing
+date:
+
+```bash
+scripts/release/write-update-manifest.sh --zip /path/to/komaengine-YYYYMMDD-HHMMSS.zip \
+  --version X.Y.Z --min-from X.Y.Z \
+  --release-url https://github.com/komaengine/komaengine/releases/tag/vX.Y.Z \
+  --released YYYY-MM-DD --serial NEXT_SERIAL --output /safe/output/update.json
+scripts/release/write-directory-index.sh --source website/data/directory.json \
+  --packages /safe/output/packages --serial NEXT_SERIAL --output /safe/output/index.json
+```
+
+Then sign, verify, and copy both pairs into `website/data/signed/` as above,
+commit them, run `website/check.sh`, deploy, and run
+`website/check-live.sh --grep signed`, which checks each document's
+signature with the pinned key, its expiry, and every download it names. The
+same check warns once a document has less than a week left.
+
+**A bad document.** Never fix a published document by going back: a site
+that accepted serial N refuses anything lower, so rolling the website back to
+an older signed pair, or signing an older document again with its old serial,
+reaches no site that already saw N. Write the corrected document, sign it
+with the next serial, and deploy it. A package file on komaengine.com can
+never take other bytes under its name, so a fixed package is published as a
+new version, with a new directory entry and index.
+
+`tests/Release/release-tooling-smoke.sh` runs all of this against a throwaway
+repository and key: both packages, the index, and the manifest twice each with
+identical bytes, the refusals, signing, and verification with the
+application's own checker.
 
 ## Retention
 

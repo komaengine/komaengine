@@ -1,0 +1,13 @@
+{
+    "name": "QA Admin Page",
+    "slug": "qa-admin",
+    "version": "1.0.0",
+    "description": "Browser QA fixture: one plugin admin page, linked from System and from Series & Chapters.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.3.0"
+    },
+    "class": "KomaQa\\AdminPage\\QaAdminPlugin",
+    "entry": "qa-admin.php"
+}

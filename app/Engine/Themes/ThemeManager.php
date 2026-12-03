@@ -3,6 +3,7 @@
 namespace App\Engine\Themes;
 
 use App\Engine\Extensions\ExtensionCompatibility;
+use App\Engine\Extensions\ManifestRules;
 use App\Engine\Settings\Settings;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
@@ -23,6 +24,11 @@ class ThemeManager
 {
     protected const DEFAULT_THEME = 'aozora';
 
+    public const DEFAULT_ACCENT = '#2f6df6';
+
+    /** Session key holding the theme an administrator is previewing on the site. */
+    public const PREVIEW_SESSION_KEY = 'koma.theme_preview';
+
     protected const PREVIEW_EXTENSIONS = [
         'avif',
         'gif',
@@ -36,6 +42,16 @@ class ThemeManager
     /** @var array<string, array<string, mixed>>|null */
     protected ?array $discovered = null;
 
+    /** The theme rendered for this request instead of the active one, while an administrator previews it. */
+    protected ?string $previewing = null;
+
+    /**
+     * Theme folders that are not loaded, and why; see {@see rejected()}.
+     *
+     * @var list<array{folder: string, path: string, slug: ?string, reason: string, source: string}>
+     */
+    protected array $rejected = [];
+
     public function __construct(protected Settings $settings) {}
 
     public function path(?string $append = null): string
@@ -45,7 +61,18 @@ class ThemeManager
         return $base.($append ? DIRECTORY_SEPARATOR.ltrim($append, '/\\') : '');
     }
 
+    /** Where themes installed from the directory or by upload live. */
+    public function installedPath(?string $append = null): string
+    {
+        $base = rtrim((string) config('koma.paths.installed_themes', storage_path('app/extensions/themes')), '/\\');
+
+        return $base.($append ? DIRECTORY_SEPARATOR.ltrim($append, '/\\') : '');
+    }
+
     /**
+     * Bundled themes first, then installed ones; each manifest records its
+     * `source`. An installed theme whose slug a bundled one uses does not load.
+     *
      * @return array<string, array<string, mixed>> keyed by slug
      */
     public function discover(): array
@@ -55,20 +82,111 @@ class ThemeManager
         }
 
         $this->discovered = [];
+        $this->rejected = [];
+        $bundled = [];
 
-        if (! is_dir($this->path())) {
-            return $this->discovered;
-        }
+        foreach (['bundled' => $this->path(), 'installed' => $this->installedPath()] as $source => $root) {
+            $candidates = [];
 
-        foreach (glob($this->path('*'), GLOB_ONLYDIR) ?: [] as $dir) {
-            $manifest = $this->readManifest($dir);
+            foreach (is_dir($root) ? (glob($root.DIRECTORY_SEPARATOR.'*', GLOB_ONLYDIR) ?: []) : [] as $dir) {
+                $manifest = $this->readManifest($dir, $source);
 
-            if ($manifest !== null) {
-                $this->discovered[$manifest['slug']] = $manifest;
+                if ($manifest === null) {
+                    continue;
+                }
+
+                // A bundled slug always wins, and updates only with core.
+                if ($source === 'installed' && isset($bundled[$manifest['slug']])) {
+                    $this->reject($dir, $manifest['slug'], 'Shadowed by the bundled copy: the bundled theme with this slug loads instead.', $source);
+
+                    continue;
+                }
+
+                $candidates[$manifest['slug']][] = $manifest;
+            }
+
+            // Two folders with one slug cannot both be that theme, and picking
+            // one would depend on folder order, so neither loads.
+            foreach ($candidates as $slug => $manifests) {
+                if ($source === 'bundled') {
+                    $bundled[$slug] = true;
+                }
+
+                if (count($manifests) === 1) {
+                    $this->discovered[$slug] = $manifests[0];
+
+                    continue;
+                }
+
+                $reason = ManifestRules::duplicateReason('theme', (string) $slug,
+                    array_map(fn (array $manifest) => basename($manifest['path']), $manifests));
+
+                foreach ($manifests as $manifest) {
+                    $this->reject($manifest['path'], (string) $slug, $reason, $source);
+                }
             }
         }
 
         return $this->discovered;
+    }
+
+    /**
+     * Run the manifest checks on a folder outside the theme roots, such as an
+     * unpacked package, without adding it to this manager's lists.
+     *
+     * @return array{manifest: ?array<string, mixed>, reason: ?string}
+     */
+    public function inspectFolder(string $dir): array
+    {
+        $before = count($this->rejected);
+        $manifest = $this->readManifest($dir, 'installed');
+        $reason = $manifest === null ? ($this->rejected[$before]['reason'] ?? 'It has no theme.json.') : null;
+        array_splice($this->rejected, $before);
+
+        return ['manifest' => $manifest, 'reason' => $reason];
+    }
+
+    /** Read the theme folders again on the next discover(). */
+    public function forgetDiscovery(): void
+    {
+        $this->discovered = null;
+        $this->rejected = [];
+    }
+
+    /**
+     * Slugs the bundled themes directory provides, whether or not they load.
+     *
+     * @return list<string>
+     */
+    public function bundledSlugs(): array
+    {
+        $slugs = array_keys(array_filter($this->discover(), fn (array $manifest) => $manifest['source'] === 'bundled'));
+
+        foreach ($this->rejected as $rejected) {
+            if ($rejected['source'] === 'bundled' && $rejected['slug'] !== null) {
+                $slugs[] = $rejected['slug'];
+            }
+        }
+
+        return array_values(array_unique(array_map('strval', $slugs)));
+    }
+
+    /**
+     * Theme folders with a theme.json that are not loaded: an invalid manifest
+     * or slug, or a slug another folder also uses.
+     *
+     * @return list<array{folder: string, path: string, slug: ?string, reason: string, source: string}>
+     */
+    public function rejected(): array
+    {
+        $this->discover();
+
+        return $this->rejected;
+    }
+
+    protected function reject(string $dir, ?string $slug, string $reason, string $source = 'bundled'): void
+    {
+        $this->rejected[] = ['folder' => basename($dir), 'path' => $dir, 'slug' => $slug, 'reason' => $reason, 'source' => $source];
     }
 
     /**
@@ -84,6 +202,7 @@ class ThemeManager
                 ExtensionCompatibility::evaluate($manifest),
                 [
                     'active' => $manifest['slug'] === $active,
+                    'previewing' => $manifest['slug'] === $this->previewing,
                     'preview_url' => $this->previewUrl($manifest['slug']),
                 ],
             ),
@@ -116,11 +235,52 @@ class ThemeManager
     }
 
     /**
+     * The theme this request renders: the one being previewed, if any,
+     * otherwise the active theme.
+     *
      * @return array<string, mixed>|null
      */
     public function active(): ?array
     {
-        return $this->discover()[$this->activeSlug()] ?? null;
+        return $this->discover()[$this->renderedSlug()] ?? null;
+    }
+
+    /** The slug this request renders; the stored active theme is unchanged. */
+    public function renderedSlug(): string
+    {
+        return $this->previewing ?? $this->activeSlug();
+    }
+
+    /**
+     * Render a compatible theme for the rest of this request, for an
+     * administrator's live preview, and point the views at it.
+     */
+    public function preview(string $slug): bool
+    {
+        $manifest = $this->discover()[$slug] ?? null;
+
+        if ($manifest === null || ! ExtensionCompatibility::evaluate($manifest)['compatible']) {
+            return false;
+        }
+
+        $this->previewing = $slug;
+        $this->registerViews();
+
+        return true;
+    }
+
+    public function previewing(): ?string
+    {
+        return $this->previewing;
+    }
+
+    /** End a preview in this process and point the views back at the active theme. */
+    public function stopPreview(): void
+    {
+        if ($this->previewing !== null) {
+            $this->previewing = null;
+            $this->registerViews();
+        }
     }
 
     public function activate(string $slug): bool
@@ -145,6 +305,9 @@ class ThemeManager
 
         if ($paths !== []) {
             View::replaceNamespace('theme', $paths);
+            // The finder remembers where it found each view; drop that so a
+            // preview started or ended in this process takes effect.
+            View::getFinder()->flush();
         }
     }
 
@@ -158,8 +321,8 @@ class ThemeManager
         $themes = $this->discover();
         $candidates = [];
 
-        if ($active = $this->active()) {
-            $candidates[] = $active['path'].DIRECTORY_SEPARATOR.'views';
+        if ($rendered = $this->active()) {
+            $candidates[] = $rendered['path'].DIRECTORY_SEPARATOR.'views';
         }
 
         if (isset($themes[self::DEFAULT_THEME])) {
@@ -186,7 +349,7 @@ class ThemeManager
     public function asset(string $file): string
     {
         $file = ltrim($file, '/');
-        $slug = $this->activeSlug();
+        $slug = $this->renderedSlug();
         $absolute = $this->assetPathForTheme($slug, $file);
         $version = $absolute === null ? null : filemtime($absolute);
         $query = ['theme' => $slug];
@@ -207,7 +370,7 @@ class ThemeManager
      */
     public function assetPath(string $file): ?string
     {
-        return $this->assetPathForTheme($this->activeSlug(), $file);
+        return $this->assetPathForTheme($this->renderedSlug(), $file);
     }
 
     /**
@@ -281,7 +444,7 @@ class ThemeManager
     /**
      * @return array<string, mixed>|null
      */
-    protected function readManifest(string $dir): ?array
+    protected function readManifest(string $dir, string $source = 'bundled'): ?array
     {
         $file = $dir.DIRECTORY_SEPARATOR.'theme.json';
 
@@ -291,11 +454,21 @@ class ThemeManager
 
         $data = json_decode((string) file_get_contents($file), true);
 
-        if (! is_array($data)) {
+        if (! is_array($data) || array_is_list($data)) {
+            $this->reject($dir, null, 'Its theme.json is not a valid JSON object.', $source);
+
             return null;
         }
 
         $slug = $data['slug'] ?? Str::slug(basename($dir));
+        $slugProblem = ManifestRules::slugProblem($slug);
+
+        if ($slugProblem !== null) {
+            $this->reject($dir, is_string($slug) ? $slug : null, $slugProblem, $source);
+
+            return null;
+        }
+
         $requirements = is_array($data['requires'] ?? null) ? $data['requires'] : [];
 
         return [
@@ -304,9 +477,12 @@ class ThemeManager
             'description' => $data['description'] ?? '',
             'version' => $data['version'] ?? '1.0.0',
             'author' => $data['author'] ?? '',
-            'accent' => $data['accent'] ?? '#2f6df6',
+            // Printed inside a <style> block, so anything but a plain colour
+            // falls back to the default.
+            'accent' => ManifestRules::accent($data['accent'] ?? null, self::DEFAULT_ACCENT),
             'preview' => is_string($data['preview'] ?? null) ? trim($data['preview']) : null,
             'path' => $dir,
+            'source' => $source,
             'requires' => [
                 'koma' => $requirements['koma'] ?? $data['requires_koma'] ?? null,
                 'php' => $requirements['php'] ?? $data['requires_php'] ?? null,

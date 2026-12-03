@@ -46,7 +46,7 @@ class HookManager
      */
     public function doAction(string $hook, mixed ...$args): void
     {
-        foreach ($this->sortedCallbacks($this->actions[$hook] ?? []) as $callback) {
+        foreach ($this->actionCallbacks($hook) as $callback) {
             $callback(...$args);
         }
     }
@@ -59,11 +59,33 @@ class HookManager
      */
     public function applyFilters(string $hook, mixed $value, mixed ...$args): mixed
     {
-        foreach ($this->sortedCallbacks($this->filters[$hook] ?? []) as $callback) {
+        foreach ($this->filterCallbacks($hook) as $callback) {
             $value = $callback($value, ...$args);
         }
 
         return $value;
+    }
+
+    /**
+     * The callbacks registered for an action, in the order doAction runs them.
+     *
+     * @return array<int, callable>
+     */
+    public function actionCallbacks(string $hook): array
+    {
+        return $this->sortedCallbacks($this->actions[$hook] ?? []);
+    }
+
+    /**
+     * The callbacks registered for a filter, in the order applyFilters runs
+     * them. For core code that must call each one itself, for example to
+     * contain a callback that throws.
+     *
+     * @return array<int, callable>
+     */
+    public function filterCallbacks(string $hook): array
+    {
+        return $this->sortedCallbacks($this->filters[$hook] ?? []);
     }
 
     /**

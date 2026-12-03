@@ -3,7 +3,9 @@
 namespace App\Providers;
 
 use App\Engine\Health\Heartbeats;
+use App\Engine\Plugins\PluginRoutes;
 use App\Engine\Settings\SettingsConfigBridge;
+use App\Engine\Updates\TestUpdateFeed;
 use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -29,6 +31,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->app->make(SettingsConfigBridge::class)->apply();
+        TestUpdateFeed::apply();
 
         if (config('livewire.temporary_file_upload.rules') === null) {
             config()->set('livewire.temporary_file_upload.rules', [
@@ -51,6 +54,26 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('comment-reports', fn (Request $request) => Limit::perMinute(
             (int) config('koma.comments.report_rate_limit_per_minute', 6),
         )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
+        // Profile and password changes on the account page, which check the
+        // current password, so a stolen session cannot guess it quickly.
+        RateLimiter::for('account', fn (Request $request) => Limit::perMinute(
+            (int) config('koma.account.update_rate_limit_per_minute', 6),
+        )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
+        // Forgotten-password requests and attempts, per IP address and per
+        // email address, so neither one address nor one inbox can be flooded.
+        RateLimiter::for('password-reset', fn (Request $request) => [
+            Limit::perMinute((int) config('koma.account.password_reset_per_minute', 5))
+                ->by('ip:'.$request->ip()),
+            Limit::perHour((int) config('koma.account.password_reset_per_hour', 5))
+                ->by('email:'.mb_strtolower(trim((string) $request->input('email')))),
+        ]);
+
+        // Plugin webhooks carry no session, so they are limited per address.
+        RateLimiter::for(PluginRoutes::WEBHOOK_LIMITER, fn (Request $request) => Limit::perMinute(
+            (int) config('koma.plugins.webhook_rate_limit_per_minute', 120),
+        )->by((string) $request->ip()));
 
         // Administrators implicitly pass every capability check.
         Gate::before(function (User $user, string $ability) {

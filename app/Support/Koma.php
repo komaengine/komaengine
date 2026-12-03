@@ -6,6 +6,8 @@ use App\Branding\SiteBranding;
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Settings\Settings;
 use App\Engine\Themes\ThemeManager;
+use App\Models\User;
+use App\Publishing\ChapterBadges;
 use Carbon\CarbonInterface;
 
 /**
@@ -197,6 +199,21 @@ class Koma
         }
 
         return $links;
+    }
+
+    /**
+     * Plugin badge labels for one rendered chapter list, keyed by chapter ID.
+     * Call once per list and print each chapter's labels with
+     * `<x-chapter-badges :labels="$badges[$chapter->id] ?? []" />`.
+     *
+     * @param  iterable<\App\Models\Chapter>  $chapters
+     * @return array<int, list<string>>
+     */
+    public static function chapterBadges(iterable $chapters): array
+    {
+        $viewer = auth()->user();
+
+        return app(ChapterBadges::class)->for($chapters, $viewer instanceof User ? $viewer : null);
     }
 
     /** Return a configured absolute HTTP(S) URL, or no public value. */

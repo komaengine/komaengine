@@ -93,7 +93,9 @@ docker run --rm --entrypoint sh \
       && test -z "$(find /var/www/html/storage/app -type f -print -quit)" \
       && test ! -e /var/www/html/.env \
       && test ! -e /var/www/html/.claude \
-      && test ! -e /var/www/html/tests'
+      && test ! -e /var/www/html/tests \
+      && test ! -e /var/www/html/extensions \
+      && test -z "$(find /var/www/html -type d -name premium-chapters -print -quit)"'
 
 image_plugins="$(docker run --rm --entrypoint sh "$IMAGE" -c \
     'for plugin in /var/www/html/plugins/*/; do [ -d "$plugin" ] && basename "$plugin"; done' | sort)"

@@ -12,6 +12,8 @@ KomaEngine Community Edition is free and open source under the
 
 - A public catalog and reader with right-to-left, left-to-right, and vertical
   reading, four built-in themes, and comments with moderation.
+- Reader accounts with an account page for profile, password, and their own
+  comments, which plugins can add sections to.
 - An admin for series, chapters, pages, genres and tags, users and roles,
   settings, and API tokens.
 - Chapter publishing from the browser or a token-authenticated bulk API, with
@@ -21,11 +23,25 @@ KomaEngine Community Edition is free and open source under the
 - Portable series archives (Koma Archive v2, with v1 still importable) for
   moving series between sites, with queued, retryable imports.
 - Theme and plugin extension points, including optional support links and
-  plugin-rendered header and footer slots.
+  plugin-rendered header and footer slots, plus a bundled Members-only
+  chapters plugin, off until you enable it, that keeps chosen chapters for
+  signed-in readers.
 - A web installer protected by a setup token generated on the server, and an
   operational health check, `koma:doctor`.
 - Full-site backup, independent verification, and guarded restore for SQLite,
   MySQL, and MariaDB.
+- One-click updates on hosting that supports them: an administrator starts
+  the update on **Updates**, and KomaEngine checks the signed release, switches to it
+  under maintenance, and rolls back by itself if the new version fails its
+  checks. It updates only on that click, or, if you turn on automatic patch
+  updates, to a patch release (such as 1.3.0 to 1.3.1) at night. Docker
+  installs, and hosts that cannot, update by hand; see
+  [Can this site update itself?](docs/install/shared-hosting.md#can-this-site-update-itself).
+- Paid chapters, if you want them: **Premium Chapters**, a free first-party
+  plugin installed from **Plugins → Add new**, sells your own chapters as
+  one-time unlocks and a site-wide subscription through your own Stripe
+  account. KomaEngine takes no cut and never sees the payments; see
+  [Premium Chapters](docs/premium-chapters.md).
 
 ## Who it is for
 
@@ -77,25 +93,28 @@ before you install it.
 ## Privacy
 
 The core does not collect, store, send, or display analytics data, and the
-server makes no outbound requests unless an administrator turns on update
-checks, which fetch one public file from komaengine.com once a day and send
-nothing about the site. `KOMA_UPDATE_CHECK=false` keeps them off. Visitors'
+server makes no outbound requests unless an administrator asks for one:
+update checks, once turned on, fetch komaengine.com's public release files
+once a day; **Check now** on Updates fetches the signed release manifest (and
+the signed directory when plugins or themes from it are installed); starting
+an update fetches the manifest again and downloads the release ZIP; and **Add new**
+under Plugins or Themes fetches the signed directory. None of these send
+anything about the site. `KOMA_UPDATE_CHECK=false` keeps update checks,
+**Check now**, and one-click updates off, `KOMA_SELF_UPDATE=false` turns off
+one-click updates alone, and `KOMA_EXTENSION_INSTALLS=false` turns off the
+directory. Visitors'
 browsers do make one kind of outside request: the admin, installer, and
 built-in themes load their fonts from Google Fonts. The core provides no
 payment, paywall, advertising, or object-storage service. Plugins that add remote scripts, advertising, analytics, or other
 providers own those integrations and their data, retention, consent, and
 third-party terms.
 
-## Pro and Koma Cloud
+## Koma Cloud
 
-Neither exists yet. If first-party self-hosted Pro modules are introduced, they
-will be distributed separately from the MIT Community Edition under separate
-commercial terms; candidate areas are payment and premium access, advanced
-advertising and analytics, storage and CDN integration, advanced workflow, and
-content-protection features. Koma Cloud, a possible managed service for
-operators who do not want to run their own stack, is likewise only a plan.
-Community Edition must remain fully usable without a license service,
-telemetry, or a managed service.
+Koma Cloud, managed hosting for operators who would rather not run their own
+server, is planned and not available yet. There is no paid edition and there
+are no paid add-on modules: KomaEngine is the MIT Community Edition, and it
+stays fully usable without a license service, telemetry, or a managed service.
 
 ## Releases
 

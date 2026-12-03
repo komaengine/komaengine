@@ -1,7 +1,10 @@
 <?php
 
 use App\Engine\Health\Heartbeats;
+use App\Engine\Updates\AutoPatchUpdates;
+use App\Engine\Updates\CliFacts;
 use App\Engine\Updates\UpdateCheck;
+use App\Engine\Updates\UpdateRetention;
 use Illuminate\Console\Application;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -10,6 +13,13 @@ use Illuminate\Support\Facades\Schedule;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+// A requested core update, one phase per minute, each in its own process.
+// First, so other tasks do not delay it, and also in maintenance mode, which
+// the update itself turns on. With nothing requested it checks for one file.
+Schedule::command('koma:update:run')
+    ->everyMinute()
+    ->evenInMaintenanceMode();
 
 Schedule::command('koma:publish-scheduled')
     ->everyMinute()
@@ -20,6 +30,28 @@ Schedule::command('koma:publish-scheduled')
 Schedule::call(fn (UpdateCheck $updates) => $updates->runIfDue())
     ->hourly()
     ->name('koma:update-check');
+
+// Automatic patch updates, when an administrator turned them on: at 03:00
+// in the site's time zone, a newer patch release the daily check verified
+// is requested, once per version. Off by default; never minor or major.
+Schedule::call(fn (AutoPatchUpdates $automatic) => $automatic->run())
+    ->dailyAt(AutoPatchUpdates::AT)
+    ->timezone((string) config('app.timezone'))
+    ->name('koma:auto-patch-update');
+
+// What one-click updates keep for rolling back (previous and failed
+// versions, database copies) is deleted after 14 days, or once a later
+// update succeeds if that is later; never while an update is under way.
+Schedule::call(fn (UpdateRetention $retention) => $retention->prune())
+    ->daily()
+    ->name('koma:update-retention');
+
+// Facts about cron's PHP for the Updates page's checklist, including a hash
+// of every package file. Checked every minute so the first facts arrive soon
+// after install, recorded at most every 15 minutes.
+Schedule::call(fn (CliFacts $facts) => $facts->recordIfDue())
+    ->everyMinute()
+    ->name('koma:update-cli-facts');
 
 // Record when schedule:run last ran, for the health page.
 Schedule::call(fn (Heartbeats $heartbeats) => $heartbeats->recordSchedulerRun())

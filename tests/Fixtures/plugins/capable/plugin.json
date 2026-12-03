@@ -1,0 +1,13 @@
+{
+    "name": "Capable Fixture",
+    "slug": "capable",
+    "version": "1.0.0",
+    "description": "Declares capabilities and keeps settings, for the plugin settings and capability tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\Capable\\CapablePlugin",
+    "entry": "capable.php"
+}

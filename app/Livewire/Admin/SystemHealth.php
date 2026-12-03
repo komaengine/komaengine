@@ -6,7 +6,11 @@ use App\Engine\Health\BuildIdentity;
 use App\Engine\Health\CronCommand;
 use App\Engine\Health\Heartbeats;
 use App\Engine\Health\ReadinessChecks;
+use App\Engine\Trust\TrustedKeys;
+use App\Engine\Updates\CoreUpdateEligibility;
+use App\Engine\Updates\TestUpdateFeed;
 use App\Engine\Updates\UpdateCheck;
+use App\Engine\Updates\UpdateState;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +51,7 @@ class SystemHealth extends Component
         ],
         'migrations' => [
             'label' => 'Database tables',
-            'fix' => 'Some database updates have not run. Run php artisan migrate --force once.',
+            'fix' => 'Some database updates, from KomaEngine or an enabled plugin, have not run. Run php artisan migrate --force once.',
             'anchor' => 'database-or-migrations',
         ],
         'runtime_paths' => [
@@ -95,11 +99,17 @@ class SystemHealth extends Component
             ->values()
             ->all();
 
+        $warnings = $readiness['warnings'] ?? [];
         $background = $this->background();
         $php = $this->phpLimits();
         $disk = $this->disk();
+        $testKeys = app(TrustedKeys::class)->usingTestKeys();
+        $testFeed = TestUpdateFeed::url();
 
         $problems = count(array_filter($checks, fn (array $check) => ! $check['ok']))
+            + count($warnings)
+            + (int) $testKeys
+            + (int) ($testFeed !== null)
             + (int) $background['scheduler_stale']
             + (int) $background['queue_stale']
             + count(array_filter($php, fn (array $limit) => ! $limit['ok']))
@@ -107,16 +117,35 @@ class SystemHealth extends Component
 
         return view('livewire.admin.system-health', [
             'checks' => $checks,
+            'warnings' => $warnings,
             'background' => $background,
             'php' => $php,
             'phpVersion' => PHP_VERSION,
             'disk' => $disk,
             'release' => BuildIdentity::forThisSite(),
+            'testKeys' => $testKeys,
+            'testFeed' => $testFeed,
             'update' => app(UpdateCheck::class)->status(),
+            'selfUpdate' => $this->selfUpdate(),
             'problems' => $problems,
             'docsUrl' => rtrim((string) config('koma.docs_url'), '/'),
             'staleMinutes' => self::STALE_AFTER_MINUTES,
         ]);
+    }
+
+    /**
+     * The one-click update checks, as the Updates page shows them. While an
+     * update runs, the website's facts recorded when it was requested stand.
+     *
+     * @return array<string, mixed>
+     */
+    private function selfUpdate(): array
+    {
+        $eligibility = app(CoreUpdateEligibility::class);
+        $state = app(UpdateState::class)->read();
+
+        return $eligibility->evaluate($state !== null && ! UpdateState::ended($state)
+            ? $eligibility->storedWebFacts() : $eligibility->recordWebFacts());
     }
 
     /**

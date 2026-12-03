@@ -4,6 +4,10 @@ namespace Koma\Plugins\HelloKoma;
 
 use App\Engine\Plugins\Contracts\Plugin;
 use App\Support\Facades\Hook;
+use App\Support\Koma;
+
+// Koma loads only this file, so it loads the plugin's other classes.
+require_once __DIR__.'/src/GreetCommand.php';
 
 /**
  * Example plugin.
@@ -19,6 +23,11 @@ class HelloKomaPlugin implements Plugin
         Hook::addFilter('admin.footer_text', function (string $text): string {
             return $text.'  ·  extended by the Hello Koma plugin';
         });
+
+        // `php artisan hello-koma:greet`, also run once a day by the scheduler.
+        $context = Koma::plugins()->context('hello-koma');
+        $context->commands([GreetCommand::class]);
+        $context->schedule('greet', 'daily');
     }
 
     public function boot(): void

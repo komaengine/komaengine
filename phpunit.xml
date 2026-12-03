@@ -11,6 +11,11 @@
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
         </testsuite>
+        <!-- First-party directory extensions, tested here and shipped
+             without their tests (see .gitattributes). -->
+        <testsuite name="Extensions">
+            <directory>extensions/plugins/premium-chapters/tests</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

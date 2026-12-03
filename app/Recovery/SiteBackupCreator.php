@@ -356,6 +356,10 @@ class SiteBackupCreator
      */
     private function copyEnabledExtensions(string $stage, array &$files): array
     {
+        // The active theme and enabled plugins, as before, then every other
+        // installed theme and plugin: an installed extension exists only in
+        // storage, so a restore has nowhere else to get it from. The records
+        // keep the v1 shape; `enabled` says which ones were in use.
         $extensions = [];
         $activeTheme = $this->themes->active();
         if ($activeTheme !== null) {
@@ -368,6 +372,18 @@ class SiteBackupCreator
             }
         }
 
+        foreach ($this->themes->discover() as $theme) {
+            if (($theme['source'] ?? null) === 'installed' && $theme['slug'] !== ($activeTheme['slug'] ?? null)) {
+                $extensions[] = $this->copyExtension('theme', $theme, $stage, $files, enabled: false);
+            }
+        }
+
+        foreach ($this->plugins->all() as $plugin) {
+            if (($plugin['source'] ?? null) === 'installed' && ($plugin['enabled'] ?? false) !== true) {
+                $extensions[] = $this->copyExtension('plugin', $plugin, $stage, $files, enabled: false);
+            }
+        }
+
         return $extensions;
     }
 
@@ -376,13 +392,13 @@ class SiteBackupCreator
      * @param  array<int, array{role: string, path: string, bytes: int, sha256: string}>  $files
      * @return array<string, mixed>
      */
-    private function copyExtension(string $kind, array $extension, string $stage, array &$files): array
+    private function copyExtension(string $kind, array $extension, string $stage, array &$files, bool $enabled = true): array
     {
         $name = $extension['slug'] ?? null;
         $source = $extension['path'] ?? null;
         if (! is_string($name) || preg_match('/\A[a-z0-9][a-z0-9-]*\z/D', $name) !== 1
             || ! is_string($source) || ! is_dir($source)) {
-            throw new SiteBackupException('Enabled extension inventory is invalid.');
+            throw new SiteBackupException('Extension inventory is invalid.');
         }
 
         $category = $kind === 'theme' ? 'themes' : 'plugins';
@@ -398,13 +414,13 @@ class SiteBackupCreator
             }
         }
         if ($manifest === null) {
-            throw new SiteBackupException('Enabled extension manifest is missing from the copied inventory.');
+            throw new SiteBackupException('Extension manifest is missing from the copied inventory.');
         }
 
         return [
             'kind' => $kind,
             'name' => $name,
-            'enabled' => true,
+            'enabled' => $enabled,
             'manifest' => $manifest,
             'files' => array_map(fn (array $file) => $this->withoutRole($file), $extensionFiles),
         ];
@@ -622,17 +638,31 @@ class SiteBackupCreator
     private function assertTransactionalTables(Connection $connection): void
     {
         try {
-            $count = $connection->scalar(
-                "select count(*) from information_schema.tables where table_schema = database() and table_type = 'BASE TABLE' and engine is not null and engine <> 'InnoDB'",
+            $rows = $connection->select(
+                "select table_name as name, engine as engine from information_schema.tables where table_schema = database() and table_type = 'BASE TABLE' and engine is not null and engine <> 'InnoDB' order by table_name",
             );
         } catch (Throwable) {
             throw new SiteBackupException('Database transaction-capability preflight failed.');
         }
-        if (! is_numeric($count)) {
-            throw new SiteBackupException('Database transaction-capability preflight returned an invalid result.');
+
+        $tables = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $name = $row['name'] ?? null;
+            $engine = $row['engine'] ?? null;
+            if (! is_string($name) || ! is_string($engine)) {
+                throw new SiteBackupException('Database transaction-capability preflight returned an invalid result.');
+            }
+            $tables[] = $name.' ('.$engine.')';
         }
-        if ((int) $count !== 0) {
-            throw new SiteBackupException('Database backup requires every base table to use InnoDB for a consistent logical snapshot.');
+
+        // A plugin table created with another engine is the usual cause, so
+        // name the tables the operator has to convert.
+        if ($tables !== []) {
+            throw new SiteBackupException(
+                'Database backup requires every base table to use InnoDB for a consistent logical snapshot. Convert these tables to InnoDB: '
+                .implode(', ', array_slice($tables, 0, 10)).(count($tables) > 10 ? ', and '.(count($tables) - 10).' more.' : '.'),
+            );
         }
     }
 

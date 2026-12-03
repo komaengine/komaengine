@@ -10,6 +10,7 @@ WEB_CONTAINER="koma-backup-restore-sqlite-web-$RANDOM-$$"
 SOURCE_DATABASE="$TEMP_ROOT/source/source.sqlite"
 SOURCE_STORAGE="$TEMP_ROOT/source/storage"
 SOURCE_CACHE="$TEMP_ROOT/source/bootstrap-cache"
+SOURCE_PLUGINS="$TEMP_ROOT/source/plugins"
 BACKUP="$TEMP_ROOT/backup/sqlite"
 TARGET_ROOT="$TEMP_ROOT/recovered-site"
 TARGET_APP="$TEMP_ROOT/recovered-app"
@@ -17,6 +18,8 @@ TARGET_CACHE="$TEMP_ROOT/recovered-bootstrap-cache"
 BUNDLE="$TEMP_ROOT/operator-secrets.age"
 SOURCE_STATE="$TEMP_ROOT/source-state.json"
 TARGET_STATE="$TEMP_ROOT/target-state.json"
+SOURCE_PLUGIN_STATE="$TEMP_ROOT/source-plugin-state.json"
+TARGET_PLUGIN_STATE="$TEMP_ROOT/target-plugin-state.json"
 APP_KEY_VALUE="base64:$(openssl rand -base64 32)"
 DOCKER_USER="$(id -u):$(id -g)"
 CONTAINER_TEMP_ROOT="/tmp/koma-recovery"
@@ -70,6 +73,7 @@ source_container() {
         --env MEDIA_DISK_DRIVER=local \
         --env KOMA_APP_ROOT=/app \
         --volume "$ROOT:/app:ro" \
+        --volume "$SOURCE_PLUGINS:/app/plugins:ro" \
         --volume "$TEMP_ROOT:$CONTAINER_TEMP_ROOT" \
         --volume "$SOURCE_STORAGE:/app/storage" \
         --volume "$SOURCE_CACHE:/app/bootstrap/cache" \
@@ -100,6 +104,7 @@ target_container() {
         --volume "$TARGET_CACHE:/app/bootstrap/cache" \
         --volume "$ROOT/tests/Release/support/verify-recovery-fixture.php:/tmp/koma-recovery-verify-recovery-fixture.php:ro" \
         --volume "$ROOT/tests/Release/support/exercise-recovery-runtime.php:/tmp/koma-recovery-exercise-recovery-runtime.php:ro" \
+        --volume "$ROOT/tests/Release/support/plugin-recovery-fixture.php:/tmp/koma-recovery-plugin-recovery-fixture.php:ro" \
         --workdir /app \
         "$TEST_IMAGE" "$@"
 }
@@ -117,6 +122,11 @@ mkdir -p \
     "$TEMP_ROOT/backup" \
     "$TEMP_ROOT/home"
 install -m 0600 /dev/null "$SOURCE_DATABASE"
+# The source's plugins folder: the shipped plugins plus the keepsake fixture,
+# which owns a table through its own migration.
+mkdir -p "$SOURCE_PLUGINS"
+cp -R "$ROOT/plugins/." "$SOURCE_PLUGINS/"
+cp -R "$ROOT/tests/Fixtures/plugins/keepsake" "$SOURCE_PLUGINS/keepsake"
 openssl rand -out "$BUNDLE" 48
 chmod 600 "$BUNDLE"
 
@@ -136,6 +146,12 @@ STEP='installing the disposable SQLite source'
 source_container php tests/Release/support/install-sqlite.php >/dev/null
 STEP='creating the durable source fixture'
 source_container php tests/Release/support/create-recovery-fixture.php
+STEP='enabling the keepsake plugin, which runs its migration'
+source_container php tests/Release/support/plugin-recovery-fixture.php enable
+STEP='giving the keepsake plugin rows and a setting'
+source_container php tests/Release/support/plugin-recovery-fixture.php seed
+STEP='capturing the keepsake plugin state'
+source_container php tests/Release/support/plugin-recovery-fixture.php verify > "$SOURCE_PLUGIN_STATE"
 STEP='capturing the source identity'
 source_container php tests/Release/support/verify-recovery-fixture.php > "$SOURCE_STATE"
 
@@ -203,9 +219,16 @@ mkdir -p "$TARGET_APP/storage"
 ln -s ../storage/app/public "$TARGET_APP/public/storage"
 cmp "$TARGET_ROOT/release/composer.lock" "$TARGET_APP/composer.lock"
 
+STEP='installing the restored keepsake plugin into the recovered application'
+diff -r "$ROOT/tests/Fixtures/plugins/keepsake" "$TARGET_ROOT/release/extensions/plugins/keepsake"
+cp -R "$TARGET_ROOT/release/extensions/plugins/keepsake" "$TARGET_APP/plugins/keepsake"
+
 STEP='checking recovered durable identity'
 target_container php /tmp/koma-recovery-verify-recovery-fixture.php > "$TARGET_STATE"
 cmp "$SOURCE_STATE" "$TARGET_STATE"
+STEP='checking the recovered keepsake plugin table and setting'
+target_container php /tmp/koma-recovery-plugin-recovery-fixture.php verify > "$TARGET_PLUGIN_STATE"
+cmp "$SOURCE_PLUGIN_STATE" "$TARGET_PLUGIN_STATE"
 STEP='checking recovered operational doctor'
 target_container php artisan koma:doctor --mode=operational --json >/dev/null
 
@@ -271,6 +294,9 @@ STEP='executing the recovered scheduler probe'
 target_container env RECOVERY_RUNTIME_ACTION=scheduler php /tmp/koma-recovery-exercise-recovery-runtime.php >/dev/null
 STEP='rechecking recovered operational doctor'
 target_container php artisan koma:doctor --mode=operational --json >/dev/null
+STEP='rechecking the recovered keepsake plugin after the queue and scheduler'
+target_container php /tmp/koma-recovery-plugin-recovery-fixture.php verify > "$TARGET_PLUGIN_STATE"
+cmp "$SOURCE_PLUGIN_STATE" "$TARGET_PLUGIN_STATE"
 
 STEP='checking authoritative volume identities after the drill'
 after_db_volume="$(docker volume inspect --format '{{.Name}} {{.CreatedAt}}' komaengine_koma-db)"

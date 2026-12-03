@@ -9,6 +9,34 @@
         @include('livewire.admin.partials.update-notice')
     @endif
 
+    @if ($automaticUpdate)
+        @php $automaticDone = ($automaticUpdate['phase'] ?? null) === 'done'; @endphp
+        <div role="status" data-testid="automatic-update-notice" data-phase="{{ $automaticUpdate['phase'] }}" @class([
+                'mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4',
+                'border-[oklch(0.7_0.13_150_/_0.3)] bg-[oklch(0.7_0.13_150_/_0.1)]' => $automaticDone,
+                'border-koma/25 bg-koma-soft/50' => ! $automaticDone,
+            ])>
+            <div class="text-[13.5px] font-semibold text-[#3d3935]">
+                <p>
+                    @if ($automaticDone)
+                        KomaEngine installed the patch release {{ $automaticUpdate['to'] }} automatically.
+                    @elseif (($automaticUpdate['phase'] ?? null) === 'rolled_back')
+                        The automatic update to {{ $automaticUpdate['to'] }} failed and was rolled back; this site runs {{ $automaticUpdate['from'] }}.
+                    @else
+                        The automatic update to {{ $automaticUpdate['to'] }} did not go ahead; this site runs {{ $automaticUpdate['from'] }}.
+                    @endif
+                </p>
+                @if (! $automaticDone && ! empty($automaticUpdate['error']))
+                    <p class="mt-1 font-normal text-muted">{{ $automaticUpdate['error'] }}</p>
+                @endif
+            </div>
+            <p class="flex flex-wrap items-center gap-3 text-[13px] font-bold">
+                <a href="{{ route('admin.updates') }}" class="text-[#6d3329] underline">Open Updates</a>
+                <button type="button" wire:click="dismissAutomaticUpdate(@js($automaticUpdate['id']))" class="rounded-[9px] border border-line bg-white px-3 py-1.5 text-[12.5px] hover:border-koma">Dismiss</button>
+            </p>
+        </div>
+    @endif
+
     <div class="relative mb-4 flex flex-wrap items-center justify-between gap-3">
         <p class="text-[13px] text-muted">Drag panels into your preferred order. Your dashboard is saved to this account.</p>
 

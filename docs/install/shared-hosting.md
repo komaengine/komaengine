@@ -218,7 +218,7 @@ values you set or check:
 | `QUEUE_CONNECTION` | `database` | Already set. Archive imports use the database queue. |
 | `DB_QUEUE_RETRY_AFTER` | `3660` | Already set. Must stay higher than the worker's 3,600-second timeout. |
 | `KOMA_QUEUE_VIA_SCHEDULER` | `true` | Already set. The one cron job also runs the queue worker. Set `false` only when a separate worker runs; see [Queue and scheduler](#queue-and-scheduler). |
-| `KOMA_UPDATE_CHECK` | (not set) | Optional. `false` keeps the update notice off even if an administrator turns it on under **Updates**. With it off, KomaEngine makes no outbound requests. |
+| `KOMA_UPDATE_CHECK` | (not set) | Optional. `false` keeps the update notice off even if an administrator turns it on under **Updates**. With it off, KomaEngine makes no update requests, not even **Check now**. |
 | `FILESYSTEM_DISK` | `public` | Already set. Manga pages are stored separately in protected storage. |
 | `LOG_STACK`, `LOG_DAILY_DAYS` | `daily`, `14` | Already set: one log file per day under `storage/logs`, kept for 14 days. |
 
@@ -311,14 +311,17 @@ and application directory until the replacement passes acceptance.
 2. Extract the new exact ZIP into a new sibling directory. Copy the existing
    `.env` with mode `0600`, database connection, and stable `APP_KEY`; copy or
    mount the durable `storage/` inventory according to the host's deployment
-   layout. Copy any theme or plugin you installed yourself from the old
+   layout. Copy any theme or plugin you added yourself to the old
    `themes/` and `plugins/` directories; the package contains only the
-   built-in ones. Recreate `public/storage` rather than copying its old link. Copy
+   built-in ones. Extensions installed into the site (from **Plugins → Add
+   new** or **Upload**) live in `storage/app/extensions/`, so they come along
+   with `storage/`. Recreate `public/storage` rather than copying its old link. Copy
    `public/robots.txt` from the old directory as well: the installer wrote it
    and no package contains one.
 3. With the site still closed to writes, run `php artisan optimize:clear`,
    `php artisan storage:link --force`, exactly one
-   `php artisan migrate --force`, and `php artisan koma:media:protect`. Where
+   `php artisan migrate --force` (it also runs the migrations of enabled
+   plugins), and `php artisan koma:media:protect`. Where
    the release directory is owned by root, as in the [Ubuntu guide](ubuntu-vps.md), the
    PHP user cannot replace that link and the command stops with
    `symlink(): File exists`; create the link with `sudo ln -s` as that
@@ -338,6 +341,135 @@ and application directory until the replacement passes acceptance.
    rollback.
 
 A Koma Archive exports one series and is not a full-site backup.
+
+### Can this site update itself?
+
+**Updates** in the admin answers this. When a condition fails, the page
+lists it with how to fix it, whether or not a newer release is waiting; the
+checks that pass open under it, and **Health** shows the same.
+`php artisan koma:update:status` prints the whole list (`--json` for a
+script). When every condition holds and a newer verified release is known,
+an administrator can click **Update to** that version
+([one-click updates](#one-click-updates)); otherwise update by hand as above.
+One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.0 is a
+manual update. The conditions are:
+
+- The site runs the official release ZIP (`KOMA_RUNTIME=standard`), and no
+  file the package lists in `KOMA-FILES.sha256` was changed or removed.
+  `storage/`, `bootstrap/cache/`, files the package does not contain (such as
+  a plugin you added), and the PHP handler block cPanel writes into
+  `public/.htaccess` do not count.
+- The website and the cron job run PHP as the same user. A cron job created
+  in the control panel for the site does.
+- Both can write the `komaengine` folder and the folder that holds it, and
+  `storage/` is on the same disk as that folder.
+- The website's OPcache is off or checks files for changes
+  (`opcache.validate_timestamps=1`).
+- PHP's sodium and zip extensions load for the website and for cron.
+- The cron job ran `schedule:run` in the last 5 minutes. Cron also reports
+  its PHP every 15 minutes, so a new site shows **Cron has not run** until
+  it has.
+- The database is SQLite, MySQL, or MariaDB.
+- The disk has room for three copies of the package plus a copy of the
+  database.
+- No archive import is running or waiting.
+
+Before an update switches versions, KomaEngine copies the whole database into
+`storage/app/updates/`, and if the update fails after it starts changing the
+database, it puts that copy back. With MySQL or MariaDB it uses `mysqldump`
+when cron's PHP can run it, and a built-in copier when it cannot. The copy
+covers every table in the database, so if other applications keep their
+tables in the same database, a rollback puts theirs back to that moment too.
+Give KomaEngine a database of its own. The copy is only for rolling back; it
+is not a backup, so run `koma:site-backup:create` before you update.
+
+When a newer release is known, the list also checks that this version can
+update to it in one step and that the website and cron run the PHP it needs.
+**Check now** (**Check again** once it has run) fetches the signed release
+manifest from komaengine.com, and the signed directory when plugins or themes
+from it are installed; like the daily update check, the requests carry
+nothing about the site.
+`KOMA_SELF_UPDATE=false` in `.env` turns one-click updates off, and
+`KOMA_UPDATE_CHECK=false` stops every update request.
+
+### One-click updates
+
+On **Updates**, click **Check now**, then **Update to** the new version, and
+confirm. Only
+an administrator can, and only while every condition above holds. Make a
+backup first (`koma:site-backup:create`, kept off the server): the copy the
+update keeps is not one. The page then follows the update to the end, and
+stays usable for you during maintenance (your browser gets the maintenance
+bypass cookie when you click). You can cancel until the switch starts. When
+the update ends, a notice at the top of **Updates** says how, with the reason
+if it rolled back, until you dismiss it. **Update history** lists the last
+ten, each with its steps.
+
+A one-click update follows the same steps as the manual update above, run by
+cron one phase a minute, each in a fresh PHP process. `php artisan
+koma:update:status` shows the phase and each step the updater recorded in
+its journal, `storage/app/updates/state.json` (renamed to `last.json` when the
+update ends).
+
+1. **Stage** (the site keeps running): the updater checks the conditions
+   above and the signed manifest again, downloads the release ZIP and checks
+   it against the signed SHA-256, unpacks it beside the site as
+   `komaengine.next-<version>`, and checks every file against that folder's
+   `KOMA-FILES.sha256`. `php artisan koma:update:run --cancel` deletes it
+   again.
+2. **Switch** (next minute): the site goes into maintenance. The updater
+   copies the database into `storage/app/updates/<id>/`, copies `.env` and
+   your own files (anything the package does not list, such as
+   `public/robots.txt`, `.user.ini`, or a plugin you added) into the new
+   folder, adds cPanel's PHP handler lines to its `public/.htaccess`, and
+   moves `storage/` and an SQLite database inside the site into it. It then
+   renames `komaengine` to `komaengine.previous-<old version>` and the new
+   folder to `komaengine`. If anything fails before that last rename, it
+   puts everything back and leaves maintenance.
+3. **Finish** (next minute, in the new version): `optimize:clear`,
+   `storage:link --force`, one `migrate --force`, `koma:media:protect`, and
+   the operational doctor. When they pass, maintenance ends.
+
+The site is in maintenance from the switch until the finish passes, usually
+two or three minutes.
+
+If the finish fails, the update rolls back by itself: it restores the
+database copy if migrations had started, moves `storage/` and the database
+back, renames the new version to `komaengine.failed-<version>` and the
+previous one to `komaengine` again, and the old version leaves maintenance
+on its next run. The journal and `koma:update:status` say what failed.
+
+If a run is cut off part-way (the host kills it, the server restarts), the
+next cron run carries on from the last step in the journal; a run still
+holding the update lock after 30 minutes counts as stuck. A step that stops
+two runs is not tried a third time: the switch is undone, or the update rolls
+back. If the new version cannot start at all, `php artisan` itself rolls the
+update back on its third try, before it loads anything else.
+
+#### Automatic patch updates
+
+Under **Updates**, once update checks are on and every condition holds,
+**Turn on automatic patch updates** lets the site install patch releases of
+its own version by itself: with 1.3.0 installed, 1.3.1 but never 1.4.0 or
+2.0.0. At 03:00 in the site's time zone (**Settings → General → Timezone**),
+if the daily update check has verified a newer patch and the site can update
+itself, it starts the same update an administrator starts on **Updates**,
+with the same checks and rollback. It makes no request of its own until then.
+
+Each version is tried once. If that update does not finish, the version is
+not tried again by itself; starting it on **Updates** tries it once more. The dashboard
+says how each automatic update ended until you dismiss it, and the
+administration email gets a message whenever one is set, even with the Mail
+setting for updates off. Turning update checks off turns automatic patch
+updates off too, and `KOMA_SELF_UPDATE=false` stops them.
+
+The previous version and the database copy are kept for rolling back: 14
+days, or until a later update succeeds if that is later, so the newest
+previous version always stays. A daily task then deletes them, and failed
+versions the same way. They are not a backup: run `koma:site-backup:create`
+and keep a copy off the server before you update. If an update stops
+part-way and does not carry on, see
+[Finish or undo an update by hand](recovery.md#finish-or-undo-an-update-by-hand).
 
 ## Real control-panel acceptance checklist
 

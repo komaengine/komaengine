@@ -151,7 +151,7 @@ test('KOMA_UPDATE_CHECK=false wins over the administrator setting', function () 
     app(UpdateCheck::class)->runIfDue();
 
     Livewire::actingAs($this->admin)->test(Updates::class)
-        ->assertSee('Turned off on this server')
+        ->assertSee('Update checks are turned off on this server')
         ->assertSee('KOMA_UPDATE_CHECK=false')
         ->assertDontSee('Enable update checks')
         ->call('enableChecks');
@@ -166,16 +166,19 @@ test('an administrator turns checks on and off on the Updates page', function ()
     Livewire::actingAs($this->admin)->test(Updates::class)
         ->assertSee('sends nothing about your site')
         ->assertSee('after 14 days')
-        ->assertDontSeeHtml('data-testid="update-notice"')
+        ->assertSee('Daily update checks are off.')
+        ->assertDontSee('is available.')
         ->call('enableChecks')
         ->assertSee('Last checked')
-        ->assertSeeHtml('data-testid="update-notice"')
-        ->assertSee('KomaEngine 1.2.0 is available. This site runs 1.1.0.')
+        ->assertSee('Daily update checks are on.')
+        ->assertSee('KomaEngine 1.2.0 is available.')
         ->assertSeeHtml('https://github.com/komaengine/komaengine/releases/tag/v1.2.0')
         ->assertSeeHtml('https://github.com/komaengine/komaengine/blob/main/docs/install/shared-hosting.md#update-and-rollback')
+        // The dashboard's notice is not repeated on the page that says it.
+        ->assertDontSeeHtml('data-testid="update-notice"')
         ->call('disableChecks')
         ->assertSee('Enable update checks')
-        ->assertDontSeeHtml('data-testid="update-notice"');
+        ->assertDontSee('is available.');
 
     expect(app(UpdateCheck::class)->enabled())->toBeFalse()
         ->and(cache()->get(UpdateCheck::CACHE_KEY))->toBeNull();

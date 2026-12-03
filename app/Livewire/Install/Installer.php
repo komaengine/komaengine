@@ -357,16 +357,16 @@ class Installer extends Component
             [
                 'id' => 's3',
                 'name' => 'Amazon S3 compatible',
-                'description' => 'Object storage for larger libraries. Planned as a Pro setup screen.',
+                'description' => 'Object storage for larger libraries. Not supported yet.',
                 'enabled' => false,
-                'badge' => 'Pro later',
+                'badge' => 'Not yet',
             ],
             [
                 'id' => 'r2',
                 'name' => 'Cloudflare R2',
-                'description' => 'Zero-egress object storage. Planned as a Pro setup screen.',
+                'description' => 'Zero-egress object storage. Not supported yet.',
                 'enabled' => false,
-                'badge' => 'Pro later',
+                'badge' => 'Not yet',
             ],
         ];
     }

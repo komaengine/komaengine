@@ -37,6 +37,10 @@ class KomaDoctor extends Command
                 };
                 $this->line(sprintf('%-16s %s', $name, $state));
             }
+
+            foreach ($payload['warnings'] ?? [] as $warning) {
+                $this->warn('Warning: '.$warning);
+            }
         }
 
         return $payload['ready'] ? self::SUCCESS : self::FAILURE;

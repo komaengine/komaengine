@@ -54,6 +54,7 @@
                     @if (auth()->user()->canAccessAdmin())
                         <a href="{{ route('admin.dashboard') }}" class="btn ghost">Dashboard</a>
                     @endif
+                    <a href="{{ route('account') }}" class="btn ghost"@if (request()->routeIs('account', 'account.*')) aria-current="page"@endif>Account</a>
                     <form action="{{ route('logout') }}" method="POST">@csrf<button class="btn ghost" type="submit">Sign out</button></form>
                 @else
                     <a href="{{ route('login') }}" class="btn ghost">Sign in</a>

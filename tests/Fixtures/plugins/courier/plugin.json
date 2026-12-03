@@ -1,0 +1,13 @@
+{
+    "name": "Courier Fixture",
+    "slug": "courier",
+    "version": "1.0.0",
+    "description": "Declares public and webhook routes, for the plugin route tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\Courier\\CourierPlugin",
+    "entry": "courier.php"
+}

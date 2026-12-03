@@ -25,11 +25,12 @@
         <section id="latest" class="home-section" aria-labelledby="latest-heading">
             <header class="section-header"><div><p class="eyebrow">New in the archive</p><h2 id="latest-heading">Latest updates</h2></div><a href="{{ route('browse') }}">View all titles →</a></header>
             @if ($latest->isNotEmpty())
+                @php($badges = \App\Support\Koma::chapterBadges($latest))
                 <div class="update-grid">
                     @foreach ($latest as $chapter)
                         <a class="update-card" href="{{ route('reader', [$chapter->series, $chapter->displayNumber()]) }}">
                             <span class="mini-cover" style="background: {{ $chapter->series->coverGradient() }}">@if ($chapter->series->coverThumbnailUrl())<img src="{{ $chapter->series->coverThumbnailUrl() }}" alt="" loading="lazy">@else{{ $chapter->series->monogram() }}@endif</span>
-                            <span class="update-copy"><strong>{{ $chapter->series->title }}</strong><span>Chapter {{ $chapter->displayNumber() }}{{ $chapter->title ? ' · '.$chapter->title : '' }}</span></span>
+                            <span class="update-copy"><strong>{{ $chapter->series->title }}</strong><span>Chapter {{ $chapter->displayNumber() }}{{ $chapter->title ? ' · '.$chapter->title : '' }}</span><x-chapter-badges :labels="$badges[$chapter->id] ?? []" /></span>
                             <time datetime="{{ $chapter->published_at?->toIso8601String() }}" title="{{ \App\Support\Koma::formatDateTime($chapter->published_at) }}">{{ \App\Support\Koma::timeAgo($chapter->published_at) }}</time><span aria-hidden="true">↗</span>
                         </a>
                     @endforeach

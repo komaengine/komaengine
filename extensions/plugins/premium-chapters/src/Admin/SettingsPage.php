@@ -1,0 +1,234 @@
+<?php
+
+namespace KomaEngine\PremiumChapters\Admin;
+
+use App\Engine\Plugins\PluginSettings;
+use App\Support\Koma;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
+use KomaEngine\PremiumChapters\Currencies;
+use KomaEngine\PremiumChapters\Models\ChapterPrice;
+use KomaEngine\PremiumChapters\Models\SeriesDefault;
+use KomaEngine\PremiumChapters\Paywall;
+use KomaEngine\PremiumChapters\Plan;
+use KomaEngine\PremiumChapters\PremiumChaptersPlugin;
+use KomaEngine\PremiumChapters\StripeConnection;
+use KomaEngine\PremiumChapters\StripeCredentials;
+use KomaEngine\PremiumChapters\StripeEvents;
+use Livewire\Attributes\Layout;
+use Livewire\Component;
+
+/**
+ * Premium Chapters → Settings: the site currency, the Stripe keys, and the
+ * subscription plan. The secret fields are write-only: they start empty,
+ * saving leaves a stored secret alone when they are blank, and the page
+ * shows only a hint. The route already requires the capability; mount and
+ * each action check it again.
+ */
+#[Layout('components.layouts.admin')]
+class SettingsPage extends Component
+{
+    private const SECRET_FIELDS = [
+        StripeCredentials::SECRET_KEY => 'secretKey',
+        StripeCredentials::WEBHOOK_SECRET => 'webhookSecret',
+    ];
+
+    public string $currency = '';
+
+    public string $publishableKey = '';
+
+    public string $secretKey = '';
+
+    public string $webhookSecret = '';
+
+    /** @var array{ok: bool, message: string}|null */
+    public ?array $connection = null;
+
+    /** What the last save or removal of the keys did, shown beside its button. */
+    public ?string $saved = null;
+
+    public string $planName = 'All paid chapters';
+
+    public string $planAmount = '';
+
+    public string $planInterval = 'month';
+
+    /** @var array{ok: bool, message: string}|null */
+    public ?array $planResult = null;
+
+    public function mount(): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+
+        $this->currency = (string) $this->settings()->get('currency', '');
+        $this->publishableKey = (string) $this->settings()->get(StripeCredentials::PUBLISHABLE_KEY, '');
+        $this->fillPlan();
+    }
+
+    public function save(): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+        $this->reset('saved');
+
+        $this->validate([
+            'currency' => ['required', Rule::in(array_keys(Currencies::options()))],
+            'publishableKey' => ['nullable', 'string', 'max:255'],
+            'secretKey' => ['nullable', 'string', 'max:255'],
+            'webhookSecret' => ['nullable', 'string', 'max:255'],
+        ], [
+            'currency.required' => 'Choose the currency this site sells in.',
+        ]);
+
+        $current = $this->settings()->get('currency');
+        if (is_string($current) && $current !== $this->currency && self::pricesExist()) {
+            $this->addError('currency', 'Prices are set in '.strtoupper($current).'. Remove them on the Pricing page before changing the currency.');
+
+            return;
+        }
+
+        if (is_string($current) && $current !== $this->currency && Plan::current() !== null) {
+            $this->addError('currency', 'The subscription plan is in '.strtoupper($current).'. Stop it below before changing the currency.');
+
+            return;
+        }
+
+        $this->settings()->set('currency', $this->currency);
+
+        $credentials = StripeCredentials::forSite();
+        if (! $credentials->fromEnvironment(StripeCredentials::PUBLISHABLE_KEY)) {
+            $credentials->store(StripeCredentials::PUBLISHABLE_KEY, $this->publishableKey);
+        }
+
+        foreach (self::SECRET_FIELDS as $name => $property) {
+            if (trim($this->{$property}) !== '' && ! $credentials->fromEnvironment($name)) {
+                $credentials->store($name, $this->{$property});
+            }
+        }
+
+        $this->reset('secretKey', 'webhookSecret', 'connection');
+        $this->saved = 'Settings saved.';
+    }
+
+    /** Remove a stored secret key or webhook secret. */
+    public function forget(string $name): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+        abort_unless(array_key_exists($name, self::SECRET_FIELDS), 404);
+
+        StripeCredentials::forSite()->store($name, '');
+
+        $this->reset('connection');
+        $this->saved = $name === StripeCredentials::SECRET_KEY ? 'Secret key removed.' : 'Webhook signing secret removed.';
+    }
+
+    public function testConnection(StripeConnection $stripe): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+
+        $this->connection = $stripe->test(StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY));
+    }
+
+    /** Create the plan's Product and Price in Stripe, replacing the previous pair. */
+    public function savePlan(Plan $plan): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+
+        $this->validate([
+            'planName' => ['required', 'string', 'max:100'],
+            'planAmount' => ['required', 'string', 'max:20'],
+            'planInterval' => ['required', Rule::in(array_keys(Plan::INTERVALS))],
+        ], [
+            'planName.*' => 'Name the plan in up to 100 characters; readers see it in Stripe Checkout.',
+            'planAmount.required' => 'Enter what the plan costs.',
+            'planInterval.*' => 'Choose monthly or yearly billing.',
+        ]);
+
+        $currency = Paywall::currency();
+        $secretKey = StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY);
+        $amount = $currency !== null ? Currencies::toMinor($this->planAmount, $currency) : null;
+
+        if ($currency === null) {
+            $this->addError('planAmount', 'Choose and save the site currency first.');
+        } elseif ($secretKey === '') {
+            $this->addError('planAmount', 'Save the Stripe secret key first.');
+        } elseif ($amount === null || $amount <= 0) {
+            $this->addError('planAmount', 'Enter a price above zero in '.strtoupper($currency).', like '.(Currencies::decimals($currency) === 0 ? '500' : '4.99').'.');
+        } else {
+            $this->planResult = $plan->save(StripeConnection::client($secretKey), trim($this->planName), $amount, $currency, $this->planInterval);
+            $this->fillPlan();
+        }
+    }
+
+    /** Take the plan off sale and archive it in Stripe; subscribers keep theirs. */
+    public function stopPlan(Plan $plan): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+
+        $secretKey = StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY);
+        $this->planResult = $plan->stop($secretKey !== '' ? StripeConnection::client($secretKey) : null);
+        $this->fillPlan();
+    }
+
+    public function render(): View
+    {
+        $credentials = StripeCredentials::forSite();
+        $secrets = [];
+
+        foreach ([
+            StripeCredentials::SECRET_KEY => 'Secret key',
+            StripeCredentials::WEBHOOK_SECRET => 'Webhook signing secret',
+        ] as $name => $label) {
+            $secrets[$name] = [
+                'label' => $label,
+                'property' => self::SECRET_FIELDS[$name],
+                'hint' => $credentials->hint($name),
+                'environment' => $credentials->fromEnvironment($name) ? $credentials->environmentVariable($name) : null,
+                'unreadable' => $credentials->unreadable($name),
+            ];
+        }
+
+        $plan = Plan::current();
+
+        return view('premium-chapters::settings-page', [
+            'currencies' => Currencies::options(),
+            'currencyLocked' => match (true) {
+                ! is_string($this->settings()->get('currency')) => null,
+                self::pricesExist() => 'Prices are set in this currency. Remove them on the Pricing page to change it.',
+                $plan !== null => 'The subscription plan is in this currency. Stop it below to change the currency.',
+                default => null,
+            },
+            'plan' => $plan,
+            'planLabel' => $plan !== null ? Plan::label($plan) : null,
+            'intervals' => Plan::INTERVALS,
+            'webhookEvents' => StripeEvents::HANDLED,
+            'publishableEnvironment' => $credentials->fromEnvironment(StripeCredentials::PUBLISHABLE_KEY)
+                ? $credentials->environmentVariable(StripeCredentials::PUBLISHABLE_KEY)
+                : null,
+            'secrets' => $secrets,
+            'webhookUrl' => PremiumChaptersPlugin::webhookUrl(),
+        ]);
+    }
+
+    /** Any price set in the site currency (a free chapter has none). */
+    public static function pricesExist(): bool
+    {
+        return SeriesDefault::query()->whereNotNull('price')->exists()
+            || ChapterPrice::query()->where('price', '>', 0)->exists();
+    }
+
+    private function fillPlan(): void
+    {
+        $plan = Plan::current();
+        if ($plan !== null) {
+            $this->planName = $plan['name'];
+            $this->planAmount = Currencies::toAmount($plan['amount'], $plan['currency']);
+            $this->planInterval = $plan['interval'];
+        }
+    }
+
+    private function settings(): PluginSettings
+    {
+        return Koma::plugins()->context(PremiumChaptersPlugin::SLUG)->settings();
+    }
+}

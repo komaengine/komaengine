@@ -15,6 +15,14 @@ pest()->extend(Tests\TestCase::class)
  // ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
     ->in('Feature');
 
+// Premium Chapters reaches sites only through the directory, so its tests
+// find it where an installed extension lives, never among the bundled
+// plugins. They read the module in place and install nothing there.
+uses()->beforeEach(function () {
+    config(['koma.paths.installed_plugins' => base_path('extensions/plugins')]);
+    app()->forgetInstance(App\Engine\Plugins\PluginManager::class);
+})->in('../extensions/plugins/premium-chapters/tests');
+
 /*
 |--------------------------------------------------------------------------
 | Expectations

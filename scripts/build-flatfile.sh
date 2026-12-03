@@ -90,7 +90,7 @@ while IFS=$'\t' read -r type mode size digest relative target; do
             ;;
         # Only the published operator and developer references ship. Any other
         # document under docs/ stays in the repository.
-        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md)
+        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md)
             ;;
         docs/*)
             continue

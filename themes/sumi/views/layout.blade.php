@@ -46,12 +46,13 @@
                     <a href="{{ route('home') }}">Home</a><a href="{{ route('browse') }}">Titles</a><a href="{{ route('home').'#latest' }}">Latest</a>
                     @auth
                         @if (auth()->user()->canAccessAdmin())<a href="{{ route('admin.dashboard') }}">Dashboard</a>@endif
+                        <a href="{{ route('account') }}"@if (request()->routeIs('account', 'account.*')) aria-current="page"@endif>Account</a>
                         <form action="{{ route('logout') }}" method="POST">@csrf<button type="submit">Sign out</button></form>
                     @else<a href="{{ route('login') }}">Sign in</a>@endauth
                 </nav>
             </details>
             <a class="mobile-brand" href="{{ route('home') }}">@if ($logo)<img class="brand-logo small" src="{{ $logo['url'] }}" alt="{{ $logo['alt'] }}" width="{{ $logo['width'] }}" height="{{ $logo['height'] }}">@if ($logo['show_title']){{ \App\Support\Koma::siteTitle() }}@endif @else<span>墨</span>{{ \App\Support\Koma::siteTitle() }}@endif</a>
-            <span class="topbar-path">Catalog / {{ request()->routeIs('home') ? 'Home' : (request()->routeIs('browse') ? 'Titles' : 'Reading') }}</span>
+            <span class="topbar-path">{{ request()->routeIs('account', 'account.*') ? 'Account / '.(request()->routeIs('account.comments') ? 'Comments' : 'Profile') : 'Catalog / '.(request()->routeIs('home') ? 'Home' : (request()->routeIs('browse') ? 'Titles' : 'Reading')) }}</span>
             <form action="{{ route('browse') }}" method="GET" class="top-search" role="search">
                 <label class="sr-only" for="sumi-search">Search manga</label>
                 <button class="top-search-submit" type="submit" aria-label="Search">⌕</button>
@@ -60,6 +61,7 @@
             <div class="top-actions">
                 @auth
                     @if (auth()->user()->canAccessAdmin())<a class="theme-button quiet" href="{{ route('admin.dashboard') }}">Dashboard</a>@endif
+                    <a class="theme-button quiet" href="{{ route('account') }}"@if (request()->routeIs('account', 'account.*')) aria-current="page"@endif>Account</a>
                     <form action="{{ route('logout') }}" method="POST">@csrf<button class="theme-button accent" type="submit">Sign out</button></form>
                 @else<a class="theme-button accent" href="{{ route('login') }}">Sign in</a>@endauth
             </div>

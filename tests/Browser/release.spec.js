@@ -18,6 +18,15 @@ async function login(page) {
     await expect(page).toHaveURL(/\/admin\/?$/);
 }
 
+// The narrow drawer slides in. Hovering before it settles makes Playwright
+// scroll the target into view, and once the drawer is taller than the window
+// (plugin items can make it so) that scroll closes the pop-out, as a real
+// scroll should. A person's mouse never scrolls the drawer like that.
+async function openNarrowDrawer(page) {
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await expect.poll(async () => (await page.locator('#admin-navigation').boundingBox())?.x).toBe(0);
+}
+
 async function activateTheme(page, name) {
     await page.goto('/admin/themes');
     const card = page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
@@ -146,7 +155,7 @@ test('admin sub-menus pop out in the sidebar and the narrow drawer', async ({ pa
         // outside the drawer's scrolling area.
         await page.setViewportSize({ width: 900, height: 900 });
         await page.reload();
-        await page.getByRole('button', { name: 'Open navigation' }).click();
+        await openNarrowDrawer(page);
         await section.hover();
         const flyout = page.locator('[data-nav-flyout="series-chapters"]');
         await expect(flyout.getByRole('link', { name: 'All Series' })).toBeVisible();
@@ -346,4 +355,99 @@ test('the Updates page explains the optional update check and starts with it off
     await expect(checks.getByRole('button', { name: 'Enable update checks' })).toBeVisible();
     await expect(page.getByTestId('update-notice')).toHaveCount(0);
     await assertPageQuality(page, testInfo, runtimeFailures, 'updates');
+});
+
+test('a plugin-locked chapter shows the locked page and its badge in every built-in theme', async ({ page }, testInfo) => {
+    const runtimeFailures = observeRuntime(page);
+    const lockedPath = '/series/qa-locked-series/chapter/2';
+
+    for (const theme of builtInThemes) {
+        // A fresh session: the previous locked page asked sign-in to return
+        // to the chapter, which would send the admin there instead of /admin.
+        await page.context().clearCookies();
+        await login(page);
+        await activateTheme(page, theme.name);
+        // The qa-locked fixture plugin locks the chapter for signed-out readers.
+        await page.context().clearCookies();
+
+        await page.goto('/series/qa-locked-series');
+        await expect(page.locator('.chapter-badge', { hasText: 'Members' }).first()).toBeVisible();
+        await assertPageQuality(page, testInfo, runtimeFailures, `${theme.slug}-chapter-badge`);
+
+        const lockedFailureStart = runtimeFailures.length;
+        const response = await page.goto(lockedPath);
+        expect(response?.status()).toBe(403);
+        expect(response?.headers()['x-robots-tag']).toBe('noindex');
+        const lockedNavigationFailures = runtimeFailures.splice(lockedFailureStart);
+        expect(
+            lockedNavigationFailures.filter((failure) => !/^console:.*\b403\b/.test(failure)),
+            'the expected locked-chapter 403 emitted an unrelated runtime failure',
+        ).toEqual([]);
+
+        await expect(page.getByRole('heading', { name: 'Chapter 2 · QA Locked Chapter' })).toBeVisible();
+        await expect(page.getByText('Sign in to read this chapter.')).toBeVisible();
+        await expect(page.getByText('QA locked panel.')).toBeVisible();
+        await expect(page.locator('img[src*="/pages/"], img[data-src*="/pages/"], #readerConfig')).toHaveCount(0);
+        await assertPageQuality(page, testInfo, runtimeFailures, `${theme.slug}-chapter-locked`);
+    }
+
+    // Signing in from the locked page returns to the chapter, now readable.
+    await page.locator('.chapter-locked-actions').getByRole('link', { name: 'Sign in' }).click();
+    await page.locator('input[type="email"]').fill('member@koma.test');
+    await page.locator('input[type="password"]').fill('password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(new RegExp(`${lockedPath}$`));
+    await expect(page.getByRole('group', { name: 'Reader presentation' })).toBeVisible();
+});
+
+test('a plugin admin page is reachable from the sidebar and both narrow-drawer modes', async ({ page }, testInfo) => {
+    const runtimeFailures = observeRuntime(page);
+    await login(page);
+    // Settings is the current section, so Series & Chapters is collapsed.
+    await page.goto('/admin/settings');
+    const drawer = page.locator('#admin-navigation');
+    const section = drawer.getByRole('link', { name: 'Series & Chapters' });
+    const pluginChild = (container) => container.getByRole('link', { name: 'QA Plugin Page', exact: true });
+
+    if (!testInfo.project.name.endsWith('-phone')) {
+        // Wide sidebar: the plugin's own System item, and its child under a core section.
+        await expect(drawer.getByRole('link', { name: 'QA Plugin', exact: true })).toBeVisible();
+        await section.hover();
+        await expect(pluginChild(page.locator('[data-nav-submenu="series-chapters"]'))).toBeVisible();
+
+        // Narrow window with a mouse: the drawer's pop-out lists it too.
+        await page.setViewportSize({ width: 900, height: 900 });
+        await page.reload();
+        await openNarrowDrawer(page);
+        await section.hover();
+        const flyout = page.locator('[data-nav-flyout="series-chapters"]');
+        await expect(pluginChild(flyout)).toBeVisible();
+
+        // Keyboard and touch users expand the section in place.
+        await page.goto('/admin/settings');
+        await page.getByRole('button', { name: 'Open navigation' }).click();
+        await page.getByRole('button', { name: 'Show Series & Chapters submenu' }).click();
+        const inline = page.locator('[data-nav-inline="series-chapters"]');
+        await expect(pluginChild(inline)).toBeVisible();
+        await pluginChild(inline).click();
+    } else {
+        await page.getByRole('button', { name: 'Open navigation' }).click();
+        await expect(drawer.getByRole('link', { name: 'QA Plugin', exact: true })).toBeVisible();
+        const touchOnly = await page.evaluate(() => !matchMedia('(hover: hover) and (pointer: fine)').matches);
+        if (touchOnly) {
+            await section.tap();
+        } else {
+            await page.getByRole('button', { name: 'Show Series & Chapters submenu' }).tap();
+        }
+        const inline = page.locator('[data-nav-inline="series-chapters"]');
+        await expect(pluginChild(inline)).toBeVisible();
+        await pluginChild(inline).tap();
+    }
+
+    // The page itself: its own title, its section current, and a working Livewire update.
+    await expect(page).toHaveURL(/\/admin\/plugins\/qa-admin\/overview$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'QA Plugin Page' })).toBeVisible();
+    await page.getByRole('button', { name: 'Count once' }).click();
+    await expect(page.getByTestId('qa-admin-count')).toHaveText('1');
+    await assertPageQuality(page, testInfo, runtimeFailures, 'plugin-admin-page');
 });

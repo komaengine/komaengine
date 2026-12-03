@@ -2,16 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use App\Media\MediaDelivery;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
+use App\Publishing\ChapterAccess;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MediaController extends Controller
 {
-    public function series(Series $series, string $variant): BinaryFileResponse
+    public function series(Series $series, string $variant, MediaDelivery $media): BinaryFileResponse
     {
         $path = match ($variant) {
             'cover' => $series->cover_path,
@@ -19,42 +20,21 @@ class MediaController extends Controller
             default => null,
         };
 
-        return $this->serve($path);
+        return $media->protectedFile($path);
     }
 
-    public function page(Request $request, Series $series, Chapter $chapter, Page $page): BinaryFileResponse
-    {
-        if (! $chapter->isPublished() && ! $request->user()?->can('edit_series')) {
-            abort(404);
-        }
+    public function page(
+        Request $request,
+        Series $series,
+        Chapter $chapter,
+        Page $page,
+        MediaDelivery $media,
+        ChapterAccess $access,
+    ): BinaryFileResponse {
+        // Any denial is a 404 with no bytes, so a locked page looks exactly
+        // like a missing one.
+        abort_if($access->decide($chapter, $request->user(), ChapterAccess::MEDIA)->denied(), 404);
 
-        return $this->serve($page->image_path);
-    }
-
-    private function serve(?string $path): BinaryFileResponse
-    {
-        if (! is_string($path) || $path === '') {
-            abort(404);
-        }
-
-        $disk = Storage::disk('media');
-        if (! $disk->exists($path)) {
-            abort(404);
-        }
-
-        $resolved = realpath($disk->path($path));
-        $root = realpath($disk->path(''));
-        if ($resolved === false || $root === false || ! str_starts_with($resolved, $root.DIRECTORY_SEPARATOR)) {
-            abort(404);
-        }
-
-        $response = response()->file($resolved, [
-            'Pragma' => 'no-cache',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
-        $response->setPrivate();
-        $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
-
-        return $response;
+        return $media->protectedFile($page->image_path);
     }
 }

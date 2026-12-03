@@ -2,6 +2,11 @@
 
 namespace App\Engine\Health;
 
+use App\Engine\Plugins\PluginManager;
+use App\Engine\Settings\Settings;
+use App\Engine\Settings\SettingsSchema;
+use App\Engine\Themes\ThemeManager;
+use App\Engine\Trust\SignedDocument;
 use App\Install\InstalledState;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -16,10 +21,18 @@ final class ReadinessChecks
 {
     public const MODES = ['bootstrap', 'operational'];
 
-    public function __construct(private readonly InstalledState $installedState) {}
+    public function __construct(
+        private readonly InstalledState $installedState,
+        private readonly PluginManager $plugins,
+        private readonly Settings $settings,
+        private readonly SignedDocument $signedDocuments,
+    ) {}
 
     /**
-     * @return array{mode: string, ready: bool, checks: array<string, bool>, pending?: list<string>}
+     * Warnings never make a site unready; they name something the operator
+     * should change.
+     *
+     * @return array{mode: string, ready: bool, checks: array<string, bool>, pending?: list<string>, warnings?: list<string>}
      */
     public function run(string $mode): array
     {
@@ -54,7 +67,71 @@ final class ReadinessChecks
             $result['pending'] = ['migrations'];
         }
 
+        $warnings = $this->warnings();
+
+        if ($mode === 'operational' && ! $this->signedDocuments->available()) {
+            $warnings[] = 'One-click updates and the directory need the PHP sodium extension.';
+        }
+
+        if ($mode === 'operational') {
+            array_push($warnings, ...$this->installedExtensionWarnings());
+        }
+
+        if ($warnings !== []) {
+            $result['warnings'] = $warnings;
+        }
+
         return $result;
+    }
+
+    /** @return list<string> */
+    private function warnings(): array
+    {
+        try {
+            $seriesBase = trim((string) $this->settings->get('permalink_series_base', 'series'), '/');
+        } catch (Throwable) {
+            return [];
+        }
+
+        if (! in_array($seriesBase, SettingsSchema::RESERVED_SERIES_BASES, true)) {
+            return [];
+        }
+
+        return ["The series permalink base \"{$seriesBase}\" is reserved for Koma's own pages, so some series URLs may not open. Choose another under Settings → Permalinks."];
+    }
+
+    /**
+     * Installed plugins and themes live under storage/app/extensions. They
+     * hold PHP, so that folder must never be inside the public web folder, and
+     * installing needs it to be writable unless installs are turned off.
+     *
+     * @return list<string>
+     */
+    private function installedExtensionWarnings(): array
+    {
+        $warnings = [];
+        $public = realpath(public_path());
+
+        foreach ([$this->plugins->installedPath(), app(ThemeManager::class)->installedPath()] as $root) {
+            $existing = $root;
+            while (! file_exists($existing) && dirname($existing) !== $existing) {
+                $existing = dirname($existing);
+            }
+
+            $resolved = realpath($existing);
+
+            if ($public !== false && $resolved !== false
+                && ($resolved === $public || str_starts_with($resolved, $public.DIRECTORY_SEPARATOR))) {
+                $warnings[] = "Installed extensions in {$root} are inside the public web folder, so their PHP files can be requested directly. Move storage/ out of public/.";
+            }
+
+            // The nearest existing folder must be one Koma can create the root in.
+            if ((bool) config('koma.extensions.installs', true) && ! (is_dir($existing) && is_writable($existing))) {
+                $warnings[] = "KomaEngine cannot write to {$root}, so plugins and themes cannot be installed from the admin. Give the PHP user ownership of storage/app, or set KOMA_EXTENSION_INSTALLS=false.";
+            }
+        }
+
+        return array_values(array_unique($warnings));
     }
 
     private function validApplicationKey(): bool
@@ -103,6 +180,14 @@ final class ReadinessChecks
             $expected = collect(File::files(database_path('migrations')))
                 ->map(fn ($file) => pathinfo($file->getFilename(), PATHINFO_FILENAME))
                 ->all();
+
+            // Enabled plugins' migrations run with core's, so one still
+            // pending is reported here too.
+            foreach ($this->plugins->migrationPaths() as $path) {
+                foreach (File::glob($path.'/*_*.php') as $file) {
+                    $expected[] = pathinfo($file, PATHINFO_FILENAME);
+                }
+            }
 
             return array_diff($expected, $ran) === [];
         } catch (Throwable) {

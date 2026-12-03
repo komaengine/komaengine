@@ -230,15 +230,12 @@ class Settings extends Component
     /** Reject bases that would shadow existing top-level or nested routes. */
     protected function validatePermalinkBases(): bool
     {
-        $reservedTop = ['admin', 'login', 'register', 'logout', 'install', 'browse',
-            'mature-content', 'theme-assets', 'reader', 'robots.txt', 'up', 'storage', 'api'];
-
         $ok = true;
-        if (in_array($this->values['permalink_series_base'] ?? '', $reservedTop, true)) {
+        if (in_array($this->values['permalink_series_base'] ?? '', SettingsSchema::RESERVED_SERIES_BASES, true)) {
             $this->addError('values.permalink_series_base', 'That base is reserved by another route. Choose a different word.');
             $ok = false;
         }
-        if (in_array($this->values['permalink_chapter_base'] ?? '', ['comments'], true)) {
+        if (in_array($this->values['permalink_chapter_base'] ?? '', SettingsSchema::RESERVED_CHAPTER_BASES, true)) {
             $this->addError('values.permalink_chapter_base', 'That base is reserved. Choose a different word.');
             $ok = false;
         }

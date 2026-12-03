@@ -20,7 +20,7 @@ class RolePermissionSeeder extends Seeder
      * Capability => which roles hold it, mirroring the mockup's matrix
      * (plus a few admin-only capabilities for sections beyond it).
      */
-    protected array $matrix = [
+    public const MATRIX = [
         'upload_chapters' => ['Administrator', 'Editor', 'Uploader'],
         'edit_series' => ['Administrator', 'Editor'],
         'manage_taxonomy' => ['Administrator', 'Editor'],
@@ -44,7 +44,7 @@ class RolePermissionSeeder extends Seeder
             Role::findOrCreate($role, 'web');
         }
 
-        foreach ($this->matrix as $capability => $grantedTo) {
+        foreach (self::MATRIX as $capability => $grantedTo) {
             Permission::findOrCreate($capability, 'web');
 
             foreach ($this->roles as $role) {

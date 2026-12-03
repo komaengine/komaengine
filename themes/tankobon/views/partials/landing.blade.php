@@ -57,6 +57,7 @@
                 <span class="toc-count">{{ $chapters->count() }}</span>
             </div>
 
+            @php($badges = \App\Support\Koma::chapterBadges($chapters))
             @if ($chapters->isNotEmpty())
                 <label class="toc-filter">
                     <span class="r-sr-only">Filter chapters</span>
@@ -67,7 +68,7 @@
                         <li class="chapter-row" data-title="{{ \Illuminate\Support\Str::lower(($chapter->title ?: 'chapter '.$chapter->displayNumber()).' '.$chapter->displayNumber()) }}">
                             <a href="{{ route('reader', [$series, $chapter->displayNumber()]) }}">
                                 <span class="num">{{ $chapter->displayNumber() }}</span>
-                                <span class="ct">{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
+                                <span class="ct"><x-chapter-badges :labels="$badges[$chapter->id] ?? []" />{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
                                 <span class="cmeta">{{ $chapter->pages_count }} pages · {{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
                             </a>
                         </li>
@@ -102,7 +103,7 @@
                             <li>
                                 <a href="{{ route('reader', [$series, $chapter->displayNumber()]) }}">
                                     <span class="ln">Ch. {{ $chapter->displayNumber() }}</span>
-                                    <span class="lt">{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
+                                    <span class="lt"><x-chapter-badges :labels="$badges[$chapter->id] ?? []" />{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
                                     <span class="ld">{{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
                                 </a>
                             </li>

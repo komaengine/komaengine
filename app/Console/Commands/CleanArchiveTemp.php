@@ -12,7 +12,7 @@ class CleanArchiveTemp extends Command
         {--force : Delete the listed workspaces; without it nothing is changed}
         {--json : Emit machine-readable JSON}';
 
-    protected $description = 'Preview or remove archive staging workspaces left behind by a killed import or export';
+    protected $description = 'Preview or remove staging workspaces left behind by a killed archive import or export, extension install, or update download';
 
     public function handle(ArchiveTempCleaner $cleaner): int
     {

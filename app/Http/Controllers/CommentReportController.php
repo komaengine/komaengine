@@ -7,17 +7,21 @@ use App\Http\Requests\StoreCommentReportRequest;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
+use App\Models\User;
+use App\Publishing\ChapterAccess;
 use Illuminate\Http\RedirectResponse;
 
 class CommentReportController extends Controller
 {
+    public function __construct(protected ChapterAccess $access) {}
+
     public function store(
         StoreCommentReportRequest $request,
         Series $series,
         Comment $comment,
         CommentReportService $reports,
     ): RedirectResponse {
-        $chapter = $this->chapterForSeries($series, $comment);
+        $chapter = $this->chapterForSeries($series, $comment, $request->user());
 
         $reports->report(
             $request->user(),
@@ -30,7 +34,7 @@ class CommentReportController extends Controller
             ->with('comment_status', 'Thank you. The moderation team will review this report.');
     }
 
-    protected function chapterForSeries(Series $series, Comment $comment): ?Chapter
+    protected function chapterForSeries(Series $series, Comment $comment, ?User $viewer): ?Chapter
     {
         $commentable = $comment->commentable;
 
@@ -40,7 +44,7 @@ class CommentReportController extends Controller
 
         if ($commentable instanceof Chapter
             && (int) $commentable->series_id === (int) $series->getKey()
-            && $commentable->isPublished()) {
+            && $this->access->decide($commentable, $viewer, ChapterAccess::COMMENT)->allowed()) {
             return $commentable;
         }
 

@@ -10,7 +10,8 @@ use Throwable;
 
 /**
  * The optional update notice. Off until an administrator turns it on. When on,
- * it fetches one public file at most once a day, sends nothing about the site
+ * it fetches the release feed (and, through CoreUpdateFeed, the signed
+ * manifest) at most once a day, sends nothing about the site
  * (no query string, cookies, or identifying headers), and compares versions
  * here. A failed fetch is silent; the Updates page says when one last worked.
  */
@@ -136,6 +137,14 @@ final class UpdateCheck
             'failed' => $state['failed'],
             'latest' => $state['latest'],
         ]);
+
+        // The same daily run fetches the signed core update manifest; it
+        // records its own result and never affects the notice.
+        try {
+            app(CoreUpdateFeed::class)->refresh();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     /**

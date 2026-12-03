@@ -1,4 +1,4 @@
-ARG PHP_IMAGE=php:8.4.27-cli-bookworm@sha256:9c558ebd34ddb282c292ebe905da14fbab8b692e3cf8497e1eab8e812fe079cf
+ARG PHP_IMAGE=php:8.4.28-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
 FROM ${PHP_IMAGE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

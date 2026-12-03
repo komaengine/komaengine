@@ -78,9 +78,13 @@ Install the web server, database, PHP, and the PHP extensions KomaEngine needs:
 ```bash
 sudo apt update
 sudo apt install nginx mariadb-server unzip ca-certificates \
-  php php-cli php-fpm php-mysql php-gd php-zip php-mbstring \
+  php-cli php-fpm php-mysql php-gd php-zip php-mbstring \
   php-intl php-bcmath php-curl php-xml
 ```
+
+The list leaves out Ubuntu's `php` package on purpose: it installs Apache
+next to Nginx, and the two then fight over the web ports. `php-cli` and
+`php-fpm` are all KomaEngine needs.
 
 Check that the PHP version is supported and every required extension is
 loaded:
@@ -93,6 +97,22 @@ php -r 'foreach (["pdo_mysql", "gd", "zip", "mbstring", "intl", "bcmath", "filei
 
 You should see the PHP version, then `supported`, and no `missing:` lines. Do
 not continue until both checks pass.
+
+Check that Apache is not installed, since Nginx serves the site:
+
+```bash
+if dpkg-query -W -f='${Status}' apache2 2>/dev/null | grep -q 'ok installed'; then echo 'apache2 is installed'; else echo 'apache2 is not installed'; fi
+```
+
+You should see `apache2 is not installed`. If you see `apache2 is installed`
+(some server images include it, and earlier versions of this guide installed
+it), remove Apache and restart Nginx. PHP stays installed:
+
+```bash
+sudo apt purge apache2 apache2-bin apache2-data apache2-utils libapache2-mod-php8.3
+sudo systemctl reset-failed
+sudo systemctl restart nginx
+```
 
 ### Raise the PHP upload limits
 
@@ -572,6 +592,13 @@ sudo journalctl \
    ```
 
 Delete the test content when you are done.
+
+## Can this site update itself?
+
+No. This guide's layout runs the site from a release folder through the
+`current` link, and root owns the release folders, so one-click updates are
+off and **Updates** in the admin points to the manual steps below. Update by
+hand: a new folder under `releases/`, then switch `current`.
 
 ## Next steps
 

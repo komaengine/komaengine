@@ -64,3 +64,44 @@ test('publishes and reads a chapter across the release matrix', async ({ page },
     await assertKeyboardReachable(page);
     await assertPageQuality(page, testInfo, runtimeFailures, 'reader');
 });
+
+async function signInAs(page, email, password) {
+    await page.goto('/login');
+    await page.locator('input[type="email"]').fill(email);
+    await page.locator('input[type="password"]').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+test('a reader changes their password from the account page', async ({ page }, testInfo) => {
+    const runtimeFailures = observeRuntime(page);
+
+    await signInAs(page, 'qa-account@koma.test', 'password');
+    await expect(page).not.toHaveURL(/\/login/);
+
+    // The header's Account link; Kasai and Sumi also repeat it in a closed mobile menu.
+    await page.getByRole('link', { name: 'Account', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByRole('heading', { name: 'QA Account Reader' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your comments' })).toBeVisible();
+    await assertKeyboardReachable(page);
+    await assertPageQuality(page, testInfo, runtimeFailures, 'account');
+
+    await page.getByLabel('Current password', { exact: true }).fill('password');
+    await page.getByLabel('New password', { exact: true }).fill('qa-account-new-password');
+    await page.getByLabel('Confirm new password').fill('qa-account-new-password');
+    await page.getByRole('button', { name: 'Change password' }).click();
+    await expect(page).toHaveURL(/\/account#password$/);
+    await expect(page.getByRole('status').filter({ hasText: 'Password changed.' })).toBeVisible();
+    await assertPageQuality(page, testInfo, runtimeFailures, 'account-password-changed');
+
+    await page.getByRole('main').getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).not.toHaveURL(/\/account/);
+
+    await signInAs(page, 'qa-account@koma.test', 'password');
+    await expect(page).toHaveURL(/\/login/);
+
+    await signInAs(page, 'qa-account@koma.test', 'qa-account-new-password');
+    await expect(page).not.toHaveURL(/\/login/);
+    await page.goto('/account');
+    await expect(page.getByRole('heading', { name: 'QA Account Reader' })).toBeVisible();
+});

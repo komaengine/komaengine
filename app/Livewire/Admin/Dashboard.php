@@ -2,7 +2,10 @@
 
 namespace App\Livewire\Admin;
 
+use App\Engine\Updates\AutoPatchUpdates;
+use App\Engine\Updates\CoreUpdateEligibility;
 use App\Engine\Updates\UpdateCheck;
+use App\Engine\Updates\UpdateState;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\CommentReport;
@@ -10,6 +13,7 @@ use App\Models\Page;
 use App\Models\Series;
 use App\Models\SeriesArchiveImport;
 use App\Models\User;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -66,6 +70,14 @@ class Dashboard extends Component
 
         $user->forceFill(['admin_dashboard_preferences' => null])->save();
         $this->dashboardPreferences = $this->preferencesFor($user->fresh());
+    }
+
+    /** Hide the notice about how the last automatic patch update ended. */
+    public function dismissAutomaticUpdate(string $id, AutoPatchUpdates $automatic): void
+    {
+        Gate::authorize('manage_settings');
+
+        $automatic->dismiss($id);
     }
 
     public function render()
@@ -126,11 +138,18 @@ class Dashboard extends Component
             ->all();
 
         $updates = app(UpdateCheck::class);
+        // Only administrators see the update notice.
+        $update = $user->can('manage_settings') ? $updates->status() : null;
+        $eligibility = app(CoreUpdateEligibility::class);
 
         return view('livewire.admin.dashboard', [
-            // Only administrators see the update notice.
-            'update' => $user->can('manage_settings') ? $updates->status() : null,
+            'update' => $update,
             'updateGuideUrl' => $updates->updateGuideUrl(),
+            // The notice offers Update now when this site can install it itself.
+            'canUpdate' => ($update['update_available'] ?? false) && $user->isAdmin()
+                && app(UpdateState::class)->current() === null && $eligibility->readyToUpdate($eligibility->storedWebFacts()),
+            // How the last automatic patch update ended, until dismissed.
+            'automaticUpdate' => $user->can('manage_settings') ? app(AutoPatchUpdates::class)->unseenOutcome() : null,
             'stats' => $stats,
             'contentStatus' => $contentStatus,
             'recentChapters' => $recentChapters,

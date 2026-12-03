@@ -84,3 +84,24 @@ test('doctor reports a storage link whose target is missing as broken', function
         ->and($payload['checks']['storage_link'])->toBeFalse()
         ->and(is_link($this->doctorStorageRoot.'/public-storage'))->toBeTrue();
 });
+
+test('doctor warns, without failing, when the series base is now reserved', function () {
+    app(Settings::class)->set('installed_at', now()->toIso8601String());
+
+    $status = Artisan::call('koma:doctor', ['--mode' => 'operational', '--json' => true]);
+    expect(json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR))->not->toHaveKey('warnings');
+
+    app(Settings::class)->set('permalink_series_base', 'account');
+
+    $status = Artisan::call('koma:doctor', ['--mode' => 'operational', '--json' => true]);
+    $payload = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
+
+    expect($status)->toBe(0)
+        ->and($payload['ready'])->toBeTrue()
+        ->and($payload['warnings'])->toHaveCount(1)
+        ->and($payload['warnings'][0])->toContain('"account" is reserved');
+
+    $this->artisan('koma:doctor', ['--mode' => 'operational'])
+        ->expectsOutputToContain('Warning: The series permalink base "account" is reserved')
+        ->assertExitCode(0);
+});

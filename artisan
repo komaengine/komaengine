@@ -6,6 +6,10 @@ use Symfony\Component\Console\Input\ArgvInput;
 
 define('LARAVEL_START', microtime(true));
 
+// During a one-click update, roll back a new version that cannot start.
+// Otherwise this checks that one file is absent and returns null.
+$updateGuard = require __DIR__.'/bootstrap/update-guard.php';
+
 // Register the Composer autoloader...
 if (! is_file(__DIR__.'/vendor/autoload.php')) {
     fwrite(STDERR, "KomaEngine cannot start: vendor/autoload.php is missing.\n"
@@ -20,6 +24,10 @@ require __DIR__.'/vendor/autoload.php';
 // Bootstrap Laravel and handle the command...
 /** @var Application $app */
 $app = require_once __DIR__.'/bootstrap/app.php';
+
+if ($updateGuard !== null) {
+    $app->booted($updateGuard);
+}
 
 $status = $app->handleCommand(new ArgvInput);
 

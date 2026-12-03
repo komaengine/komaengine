@@ -10,7 +10,8 @@ ROOT_PASSWORD="koma-mysql-root-$RANDOM"
 APP_KEY_VALUE="base64:$(openssl rand -base64 32)"
 
 cleanup() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    # -v: MySQL's data is an anonymous volume, removed with its container.
+    docker rm -f -v "$CONTAINER" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 

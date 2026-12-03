@@ -4,9 +4,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/scripts/release/image-lock.env"
-# Maintainer freezes of published releases: 1.1.0, the last one and the
-# default, and 1.0.1, for sites that skipped 1.1.0. No other predecessor runs.
+# Maintainer freezes of published releases: 1.1.1, the last one and the
+# default, then 1.1.0 and 1.0.1, for sites that skipped a release. No other
+# predecessor runs.
 APPROVED_PREDECESSORS=(
+    '8c2d0a3880a3a14d4b11fa56eb3007fedb6a62ab'
     'cb11dbe7a115f790e36a2f05f49df8d2d159f9b2'
     '55555d3c2f5a5367d21079da528a9c2637ae2834'
 )
@@ -59,8 +61,9 @@ usage() {
 Usage: tests/Release/mariadb-upgrade-rollback-smoke.sh [options]
 
 Options:
-  --predecessor-ref HASH  Approved release freeze: 1.1.0 cb11dbe7a115f790e36a2f05f49df8d2d159f9b2
-                          (default) or 1.0.1 55555d3c2f5a5367d21079da528a9c2637ae2834.
+  --predecessor-ref HASH  Approved release freeze: 1.1.1 8c2d0a3880a3a14d4b11fa56eb3007fedb6a62ab
+                          (default), 1.1.0 cb11dbe7a115f790e36a2f05f49df8d2d159f9b2,
+                          or 1.0.1 55555d3c2f5a5367d21079da528a9c2637ae2834.
   --current-ref HASH      Full immutable current commit (defaults to resolved HEAD).
   --project-base NAME     Test-only deterministic base; must match koma-upgrade-<12 hex>.
   --evidence PATH         Copy machine-readable evidence to PATH.

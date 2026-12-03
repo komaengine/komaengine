@@ -24,7 +24,8 @@ TARGET_DB_PASSWORD="koma-backup-target-$RANDOM-$$"
 TARGET_DB_ROOT_PASSWORD="koma-backup-target-root-$RANDOM-$$"
 
 cleanup() {
-    docker rm -f "$TARGET_DB_CONTAINER" "$RESTORED_APP_CONTAINER" "$RESTORED_WORKER_CONTAINER" "$RESTORED_SCHEDULER_CONTAINER" >/dev/null 2>&1 || true
+    # -v: MariaDB's data is an anonymous volume, removed with its container.
+    docker rm -f -v "$TARGET_DB_CONTAINER" "$RESTORED_APP_CONTAINER" "$RESTORED_WORKER_CONTAINER" "$RESTORED_SCHEDULER_CONTAINER" >/dev/null 2>&1 || true
     docker compose -p "$PROJECT" --env-file "$ENV_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
     rm -rf "$TEMP_ROOT"
 }
@@ -58,9 +59,44 @@ docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
     gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/create-recovery-fixture.php
 docker compose -p "$PROJECT" --env-file "$ENV_FILE" stop worker scheduler >/dev/null
 
+# The keepsake fixture plugin, enabled the way a copied-in plugin is: its
+# migration waits for the single migrate, and the doctor reports it pending.
+docker cp "$ROOT/tests/Fixtures/plugins/keepsake" "$app_container:/var/www/html/plugins/keepsake"
+docker cp "$ROOT/tests/Release/support/plugin-recovery-fixture.php" "$app_container:/tmp/plugin-recovery-fixture.php"
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php mark-enabled
+if docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data php artisan koma:doctor --mode=operational --json > "$TEMP_ROOT/doctor-pending.json"; then
+    echo 'Operational doctor passed with a plugin migration pending.' >&2
+    exit 1
+fi
+grep -Fq '"migrations":false' "$TEMP_ROOT/doctor-pending.json"
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data php artisan migrate --force >/dev/null
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data php artisan koma:doctor --mode=operational --json >/dev/null
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php seed
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php verify > "$TEMP_ROOT/source-plugin-state.json"
+
 docker cp "$BUNDLE" "$app_container:/tmp/operator-secrets.age"
 docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T --user root app \
     sh -lc 'install -d -o www-data -g www-data -m 0700 /tmp/site-backups /tmp/site-restores && chown www-data:www-data /tmp/operator-secrets.age'
+
+# A plugin table on another engine blocks the backup, and the refusal names it.
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php legacy-table
+if refused="$(docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data php artisan koma:site-backup:create /tmp/site-backups/refused \
+    --secrets-bundle=/tmp/operator-secrets.age 2>&1)"; then
+    echo 'MariaDB backup accepted a MyISAM plugin table.' >&2
+    exit 1
+fi
+grep -Fq 'Convert these tables to InnoDB: plugin_keepsake_legacy (MyISAM).' <<<"$refused"
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app sh -lc 'test ! -e /tmp/site-backups/refused'
+docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php drop-legacy-table
 docker compose -p "$PROJECT" --env-file "$ENV_FILE" exec -T app \
     gosu www-data php artisan koma:site-backup:create /tmp/site-backups/mariadb \
     --secrets-bundle=/tmp/operator-secrets.age
@@ -114,9 +150,15 @@ docker exec "$TARGET_DB_CONTAINER" sh -lc '
     chmod 600 /tmp/restore-target.cnf
     mariadb --defaults-extra-file=/tmp/restore-target.cnf --database=restored_koma --batch --skip-column-names \
       --execute="SELECT COUNT(*) FROM migrations" | grep -Eq "^[1-9][0-9]*$"
+    mariadb --defaults-extra-file=/tmp/restore-target.cnf --database=restored_koma --batch --skip-column-names \
+      --execute="SELECT COUNT(*) FROM plugin_keepsake_notes" | grep -Fxq 3
 '
 
 docker cp "$app_container:/tmp/site-restores/mariadb" "$TEMP_ROOT/restored"
+# The restored release inventory holds the plugin's code; the matching
+# application gets it back from there.
+RESTORED_PLUGIN="$TEMP_ROOT/restored/release/extensions/plugins/keepsake"
+diff -r "$ROOT/tests/Fixtures/plugins/keepsake" "$RESTORED_PLUGIN"
 docker run -d \
     --name "$RESTORED_APP_CONTAINER" \
     --network "${PROJECT}_default" \
@@ -136,6 +178,7 @@ docker run -d \
     -e FILESYSTEM_DISK=public \
     -e MEDIA_DISK_DRIVER=local \
     -v "$TEMP_ROOT/restored/storage:/var/www/html/storage" \
+    -v "$RESTORED_PLUGIN:/var/www/html/plugins/keepsake:ro" \
     komaengine:local web >/dev/null
 
 for attempt in $(seq 1 30); do
@@ -166,6 +209,11 @@ docker exec "$RESTORED_APP_CONTAINER" php -r '
     $check("/admin", "302");
 '
 
+docker cp "$ROOT/tests/Release/support/plugin-recovery-fixture.php" "$RESTORED_APP_CONTAINER:/tmp/plugin-recovery-fixture.php"
+docker exec "$RESTORED_APP_CONTAINER" \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php verify > "$TEMP_ROOT/restored-plugin-state.json"
+cmp "$TEMP_ROOT/source-plugin-state.json" "$TEMP_ROOT/restored-plugin-state.json"
+
 docker run -d \
     --name "$RESTORED_WORKER_CONTAINER" \
     --network "${PROJECT}_default" \
@@ -174,6 +222,7 @@ docker run -d \
     -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=database -e FILESYSTEM_DISK=public -e MEDIA_DISK_DRIVER=local \
     -e QUEUE_WORKER_TIMEOUT=3600 -e DB_QUEUE_RETRY_AFTER=3660 \
     -v "$TEMP_ROOT/restored/storage:/var/www/html/storage" \
+    -v "$RESTORED_PLUGIN:/var/www/html/plugins/keepsake:ro" \
     komaengine:local worker >/dev/null
 docker run -d \
     --name "$RESTORED_SCHEDULER_CONTAINER" \
@@ -182,9 +231,13 @@ docker run -d \
     -e DB_CONNECTION=mariadb -e DB_HOST="$TARGET_DB_CONTAINER" -e DB_PORT=3306 -e DB_DATABASE=restored_koma -e DB_USERNAME=koma -e DB_PASSWORD="$TARGET_DB_PASSWORD" \
     -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=database -e FILESYSTEM_DISK=public -e MEDIA_DISK_DRIVER=local \
     -v "$TEMP_ROOT/restored/storage:/var/www/html/storage" \
+    -v "$RESTORED_PLUGIN:/var/www/html/plugins/keepsake:ro" \
     komaengine:local scheduler >/dev/null
 sleep 3
 test "$(docker inspect -f '{{.State.Running}}' "$RESTORED_WORKER_CONTAINER")" = 'true'
 test "$(docker inspect -f '{{.State.Running}}' "$RESTORED_SCHEDULER_CONTAINER")" = 'true'
+docker exec "$RESTORED_APP_CONTAINER" \
+    gosu www-data env KOMA_APP_ROOT=/var/www/html php /tmp/plugin-recovery-fixture.php verify > "$TEMP_ROOT/restored-plugin-state.json"
+cmp "$TEMP_ROOT/source-plugin-state.json" "$TEMP_ROOT/restored-plugin-state.json"
 
 printf 'Temporary Compose MariaDB backup/restore smoke passed.\n'

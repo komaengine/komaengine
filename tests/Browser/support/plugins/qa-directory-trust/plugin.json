@@ -1,0 +1,13 @@
+{
+    "name": "QA Directory Trust",
+    "slug": "qa-directory-trust",
+    "version": "1.0.0",
+    "description": "Browser QA fixture: trusts the run's throwaway directory signing key, as a release pins the real one.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.3.0"
+    },
+    "class": "KomaQa\\DirectoryTrust\\QaDirectoryTrustPlugin",
+    "entry": "qa-directory-trust.php"
+}

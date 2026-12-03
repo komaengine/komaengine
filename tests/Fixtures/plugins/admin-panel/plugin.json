@@ -1,0 +1,13 @@
+{
+    "name": "Admin Panel Fixture",
+    "slug": "admin-panel",
+    "version": "1.0.0",
+    "description": "Registers admin pages and menu items, and tries to tamper with core navigation.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\AdminPanel\\AdminPanelPlugin",
+    "entry": "admin-panel.php"
+}

@@ -15,7 +15,8 @@ TARGET_DB_PASSWORD="koma-backup-target-$RANDOM-$$"
 TARGET_DB_ROOT_PASSWORD="koma-backup-target-root-$RANDOM-$$"
 
 cleanup() {
-    docker rm -f "$SOURCE_DB_CONTAINER" "$TARGET_DB_CONTAINER" >/dev/null 2>&1 || true
+    # -v: MySQL's data is an anonymous volume, removed with its container.
+    docker rm -f -v "$SOURCE_DB_CONTAINER" "$TARGET_DB_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$NETWORK" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

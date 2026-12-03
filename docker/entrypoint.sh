@@ -32,6 +32,9 @@ storage/app/private
 storage/app/public
 storage/app/media
 storage/app/archive-import-temp
+storage/app/extensions
+storage/app/extensions/plugins
+storage/app/extensions/themes
 storage/framework
 storage/framework/cache
 storage/framework/sessions

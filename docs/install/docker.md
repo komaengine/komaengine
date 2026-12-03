@@ -63,7 +63,7 @@ checkout, use the `docker-compose.yml` from the same release, set the image in
 the Docker env file, and pull instead of building:
 
 ```dotenv
-KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.1.1
+KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.3.0
 ```
 
 ```bash
@@ -72,7 +72,7 @@ docker compose --env-file ../koma.docker.env up -d --no-build --wait
 ```
 
 Use an exact version, never `latest`. Adding the digest from the release notes
-(`ghcr.io/komaengine/komaengine:1.1.1@sha256:…`) makes the reference
+(`ghcr.io/komaengine/komaengine:1.3.0@sha256:…`) makes the reference
 unchangeable, and [the supply-chain guide](../SUPPLY_CHAIN.md) shows how to
 verify the image's signature first. The `KOMA_RELEASE_*` values only apply to
 local builds and can stay at their defaults.
@@ -121,6 +121,15 @@ installer. Operational readiness additionally requires `installed_at`. The
 worker refuses to start unless `KOMA_QUEUE_WORKER_TIMEOUT` is lower than
 `KOMA_DB_QUEUE_RETRY_AFTER`; the shipped values are 3,600 and 3,660 seconds.
 
+Plugins and themes installed into the site (from **Plugins → Add new** or
+**Upload**, or with `koma:extension:install`), rather than built into the
+image, live in `storage/app/extensions/` on the `koma-storage` volume. The app,
+worker, and scheduler all mount it, so an installed extension survives
+`up -d --build` and image updates; the entrypoint creates the folders for
+`www-data`. The scheduler starts a fresh `schedule:run` every minute and
+workers restart when a plugin is enabled or disabled, so both pick up the
+change without a restart of their own.
+
 Container uploads are configured for a 512 MB file and 520 MB POST body. Keep
 `KOMA_SESSION_SECURE_COOKIE=true` behind HTTPS. Application logs go to container
 stderr.
@@ -144,12 +153,20 @@ host process, if ever unavoidable, must be stopped as soon as the check ends.
    `KOMA_APP_IMAGE` to the target release's published image and run
    `docker compose ... pull`.
 4. Run `docker compose ... up -d --build --wait` (with a published image,
-   `--no-build` instead of `--build`); the one-shot migration must complete
-   before the web, worker, or scheduler starts.
+   `--no-build` instead of `--build`); the one-shot migration, which also runs
+   enabled plugins' migrations, must complete before the web, worker, or
+   scheduler starts.
 5. Run operational doctor and verify a reader image through its protected
    `/media/...` route. The migration container automatically moves and verifies
    media that early pre-release builds kept in `storage/app/public/media`
    before web startup.
+
+### Can this site update itself?
+
+No. A Docker install updates by pulling the new image or rebuilding it, as
+above, never from inside the running container, so **Updates** has no
+update button here. Once **Check now** or the daily update check has found a
+newer verified release, it says so and shows the commands for both. `php artisan koma:update:status` prints the same.
 
 Automated full-site backup creation/verification and guarded restore are
 available for SQLite, MySQL, and MariaDB. MySQL/MariaDB restore requires a

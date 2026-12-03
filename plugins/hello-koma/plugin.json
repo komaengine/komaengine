@@ -1,11 +1,11 @@
 {
     "name": "Hello Koma",
     "slug": "hello-koma",
-    "version": "1.0.0",
-    "description": "A tiny example plugin that demonstrates the hook system by adding a note to the admin footer.",
+    "version": "1.1.0",
+    "description": "A tiny example plugin: it adds a note to the admin footer and a daily hello-koma:greet command.",
     "author": "Koma Engine",
     "requires": {
-        "koma": "0.1.0",
+        "koma": "1.0.0",
         "php": "8.2.0"
     },
     "class": "Koma\\Plugins\\HelloKoma\\HelloKomaPlugin",

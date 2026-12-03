@@ -74,11 +74,12 @@
         <section class="chapter-section" aria-labelledby="chapters-heading">
             <div class="section-heading"><div><p class="eyebrow">Release archive</p><h2 id="chapters-heading">Chapters</h2></div><span class="result-count">Newest first</span></div>
             @if ($chapters->isNotEmpty())
+                @php($badges = \App\Support\Koma::chapterBadges($chapters))
                 <ol class="chapter-list">
                     @foreach ($chapters as $chapter)
                         <li><a href="{{ route('reader', [$series, $chapter->displayNumber()]) }}">
                             <span class="chapter-number">{{ $chapter->displayNumber() }}</span>
-                            <span class="chapter-copy"><strong>{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</strong><span>@if ($chapter->language){{ $chapter->language }} · @endif{{ $chapter->pages_count }} {{ \Illuminate\Support\Str::plural('page', $chapter->pages_count) }}</span></span>
+                            <span class="chapter-copy"><strong>{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</strong><span>@if ($chapter->language){{ $chapter->language }} · @endif{{ $chapter->pages_count }} {{ \Illuminate\Support\Str::plural('page', $chapter->pages_count) }}</span><x-chapter-badges :labels="$badges[$chapter->id] ?? []" /></span>
                             <time datetime="{{ $chapter->published_at?->toIso8601String() }}" title="{{ \App\Support\Koma::formatDateTime($chapter->published_at) }}">{{ \App\Support\Koma::timeAgo($chapter->published_at) }}</time>
                             <span class="chapter-arrow" aria-hidden="true">→</span>
                         </a></li>

@@ -13,7 +13,8 @@ A recoverable site backup must contain all of the following from one named
 release and one consistent capture window:
 
 1. A transactionally consistent SQLite file or MySQL/MariaDB logical/physical
-   database backup, including migration and settings tables.
+   database backup, including migration and settings tables and every
+   plugin's tables.
 2. Protected manga media from `storage/app/media/` with paths, sizes, and
    cryptographic hashes. The v1 archive retains its historical logical
    `storage/public/media/` name for compatibility, but restores those files
@@ -73,6 +74,13 @@ migrations.
 ## Restore order and acceptance
 
 1. Restore the exact application/plugin/theme release and stable secrets.
+   The restore puts every plugin and theme the restoring release does not
+   bundle into `storage/app/extensions/` itself. Copy any plugin you added
+   to the old release's `plugins/` yourself from the backup's
+   `release/extensions/plugins/<slug>` into the matching release's
+   `plugins/`, or leave it in the installed folder; a restored database
+   expects the same plugin versions, and a missing plugin is disabled when
+   the site first boots.
 2. Restore the database and media/private inventories without running new
    migrations against an older backup.
 3. Restore ownership/permissions and the exact `public/storage` link.
@@ -110,6 +118,66 @@ verified backup into a new target and, for MySQL/MariaDB, a new empty database.
 SQLite restores publish the database with the rest of the filesystem in one
 atomic step and have no partly loaded state.
 
+## Finish or undo an update by hand
+
+A one-click update ([how it works](shared-hosting.md#one-click-updates))
+undoes or rolls back by itself when a step fails, carries on from its journal
+when a run is cut off, and `php artisan` rolls back a new version that cannot
+start. Use this only when none of that can happen: the phase in `php artisan
+koma:update:status` stays `switching`, `finishing`, or `rolling_back` for more
+than a few cron runs, the last step is `rollback_stopped`, or the site folder
+itself is missing (the server stopped between the two renames, so cron cannot
+start in it). The site stays in maintenance until you finish.
+
+In the commands below, `site` is the application folder (`komaengine` in the
+guides), `site.next-<new>`, `site.previous-<old>`, and `site.failed-<new>`
+the folders beside it, and `<id>` the update id that `koma:update:status`
+prints. Stop cron first, so the updater does not run while you work, and
+keep the journal: copy `storage/app/updates/state.json` somewhere safe. The
+journal moves with `storage/`: if `site` has no `storage/app/updates/`, it is
+in `site.next-<new>/storage/` or `site.previous-<old>/storage/`.
+
+**Read the journal.** Each step is written before it runs, so the last step
+listed is the one that may be half done; skip `resumed` lines, which only say
+that a run carried on after the one before it stopped. Look for `storage/`
+and, with SQLite, `database/database.sqlite` (with any `-wal` and `-shm`
+files):
+
+| Last step | Where things are | To undo | To finish |
+| --- | --- | --- | --- |
+| `switching` to `carried` | Everything in `site`; maybe a database copy in `storage/app/updates/<id>/` | Delete `site.next-<new>`; `php artisan up` | Undo, then start the update again |
+| `moving_storage`, `storage_moved` | `storage/` in `site` or in `site.next-<new>` | Move `storage/` back into `site`, then as above | Undo first |
+| `moving_database`, `database_moved` | The SQLite files in `site` or `site.next-<new>` | Move them back into `site/database/`, then as above | Undo first |
+| `renaming_site`, `renaming_new` | `site` is missing, or holds the new version | Rename `site` to `site.next-<new>` if it holds the new version, then `site.previous-<old>` to `site`; then as above | Rename `site.next-<new>` to `site` if `site` is missing; then as for `switched` |
+| `switched`, `finishing` to `checking` | The new version in `site` with `storage/` and the database | As for `rolling_back` below | From `site`: `php artisan optimize:clear`, `storage:link --force`, `migrate --force`, `koma:media:protect`, `koma:doctor --mode=operational`, then `php artisan up` |
+| `rolling_back` to `renaming_previous`, `rollback_stopped` | Partly moved back | Finish the rollback: restore the database copy if `migrating` is in the journal, move `storage/` and the database into `site.previous-<old>`, rename `site` to `site.failed-<new>` and `site.previous-<old>` to `site`, then `php artisan optimize:clear` and `php artisan up` | — |
+
+**Restore the database copy.** `storage/app/updates/<id>/snapshot.json`
+names the file and its SHA-256; check it first with `sha256sum`.
+
+- SQLite: with the site in maintenance and nothing running, copy
+  `database.sqlite` from that folder over the site's database file and delete
+  the database's `-wal` and `-shm` files.
+- MySQL or MariaDB: the copy is `database.sql`. Drop every table, view, and
+  trigger in the site's database (or recreate the database empty), then load
+  it with `mariadb --defaults-extra-file=<client.cnf> <database> <
+  database.sql`. A copy made by the built-in dumper starts with its own
+  `DELIMITER` line, which the client understands.
+
+A `storage.recreated-<time>` folder in either tree is one the updater set
+aside: something wrote a new `storage/` in the site while the real one was
+away. It holds only what was written then (usually a log); it is not the
+site's storage.
+
+**Afterwards**, rename `storage/app/updates/state.json` to `last.json` in the
+same folder, which keeps it as the record of the last update, and delete
+`boot-guard.json` there if it exists: while `state.json` exists, no new update
+can start and the updater keeps trying to carry this one on. Then start cron
+again. The `previous`, `failed`, and snapshot folders can be deleted once the
+site works; otherwise a daily task deletes them after 14 days, or once a
+later update succeeds if that is later, and keeps the newest previous
+version.
+
 ## Koma Archive boundary
 
 Koma Archive v2 is the default portable series export/import; v1 remains a
@@ -127,8 +195,9 @@ of them.
 SQLite, MySQL, and MariaDB `koma:site-backup:create` and
 `koma:site-backup:verify` create and independently verify the v1 directory in
 an operator-selected path. SQLite uses an online snapshot; MySQL and MariaDB
-require InnoDB tables and use a transactionally consistent logical dump with a
-temporary, non-logged credentials file.
+require InnoDB tables, plugin tables included, and use a transactionally
+consistent logical dump with a temporary, non-logged credentials file. A
+backup refused for another engine names each table to convert.
 
 SQLite `koma:site-backup:restore --target-root=<new-isolated-root>` only
 inspects by default, and restores only with `--force`, into a verified new

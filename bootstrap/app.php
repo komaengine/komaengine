@@ -12,11 +12,21 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // Plugin webhooks, after every other route and outside the web and
+        // api groups: no session and no CSRF check.
+        then: fn () => require __DIR__.'/../routes/webhooks.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Maintenance mode reads its bypass cookie before cookies are
+        // decrypted. Update now gives the administrator one (it carries its
+        // own HMAC), so it must go out unencrypted.
+        $middleware->encryptCookies(except: ['laravel_maintenance']);
         $middleware->web(append: [
             \App\Http\Middleware\EnsureKomaInstalled::class,
             \App\Http\Middleware\DiscourageSearchEngines::class,
+            // A password change signs the account out on every other device.
+            \Illuminate\Session\Middleware\AuthenticateSession::class,
+            \App\Http\Middleware\ApplyThemePreview::class,
         ]);
         $middleware->api(prepend: [
             \App\Http\Middleware\EnsureKomaInstalled::class,

@@ -8,11 +8,15 @@ use App\Http\Requests\UpdateCommentRequest;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
+use App\Models\User;
+use App\Publishing\ChapterAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class CommentController extends Controller
 {
+    public function __construct(protected ChapterAccess $access) {}
+
     public function storeSeries(StoreCommentRequest $request, Series $series, CommentService $comments): RedirectResponse
     {
         $comments->create(
@@ -31,7 +35,7 @@ class CommentController extends Controller
         Chapter $chapter,
         CommentService $comments,
     ): RedirectResponse {
-        $this->ensurePublishedChapter($series, $chapter);
+        $this->ensureChapterAccess($series, $chapter, $request->user());
         $comments->create(
             $request->user(),
             $chapter,
@@ -48,7 +52,7 @@ class CommentController extends Controller
         Comment $comment,
         CommentService $comments,
     ): RedirectResponse {
-        $chapter = $this->chapterForSeries($series, $comment);
+        $chapter = $this->chapterForSeries($series, $comment, $request->user());
         $comments->update($request->user(), $comment, $request->validated('body'));
 
         return $this->redirectTo($series, $chapter)->with('comment_status', 'Your comment was updated.');
@@ -56,13 +60,13 @@ class CommentController extends Controller
 
     public function destroy(Request $request, Series $series, Comment $comment, CommentService $comments): RedirectResponse
     {
-        $chapter = $this->chapterForSeries($series, $comment);
+        $chapter = $this->chapterForSeries($series, $comment, $request->user());
         $comments->delete($request->user(), $comment);
 
         return $this->redirectTo($series, $chapter)->with('comment_status', 'The comment was deleted.');
     }
 
-    protected function chapterForSeries(Series $series, Comment $comment): ?Chapter
+    protected function chapterForSeries(Series $series, Comment $comment, ?User $viewer): ?Chapter
     {
         $commentable = $comment->commentable;
 
@@ -71,7 +75,7 @@ class CommentController extends Controller
         }
 
         if ($commentable instanceof Chapter && (int) $commentable->series_id === (int) $series->getKey()) {
-            $this->ensurePublishedChapter($series, $commentable);
+            $this->ensureChapterAccess($series, $commentable, $viewer);
 
             return $commentable;
         }
@@ -79,10 +83,12 @@ class CommentController extends Controller
         abort(404);
     }
 
-    protected function ensurePublishedChapter(Series $series, Chapter $chapter): void
+    /** A chapter outside the series, or one ChapterAccess denies, is a 404 as an unpublished chapter always was. */
+    protected function ensureChapterAccess(Series $series, Chapter $chapter, ?User $viewer): void
     {
         abort_unless(
-            (int) $chapter->series_id === (int) $series->getKey() && $chapter->isPublished(),
+            (int) $chapter->series_id === (int) $series->getKey()
+                && $this->access->decide($chapter, $viewer, ChapterAccess::COMMENT)->allowed(),
             404,
         );
     }

@@ -1,0 +1,14 @@
+{
+    "name": "Gatekeeper Fixture",
+    "slug": "gatekeeper",
+    "version": "1.0.0",
+    "description": "Guards chapter access and fails to start where a test asks.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "guards_access": true,
+    "class": "Tests\\Fixtures\\Plugins\\GatekeeperPlugin",
+    "entry": "gatekeeper.php"
+}

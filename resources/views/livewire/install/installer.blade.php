@@ -191,7 +191,7 @@
                 </div>
             @elseif ($step === 3)
                 <h1 class="font-display text-[21px] font-extrabold">Where should pages live?</h1>
-                <p class="mt-1.5 text-[13.5px] leading-6 text-muted">Local disk is the Community Edition setup path today. Object-storage integrations are not included; they are deferred to separately distributed Pro modules or a future managed service.</p>
+                <p class="mt-1.5 text-[13.5px] leading-6 text-muted">Local disk is the Community Edition setup path today. Object storage such as S3 or R2 is not supported yet.</p>
 
                 <div class="mt-5 flex flex-col gap-3">
                     @foreach ($storageOptions as $option)
@@ -289,7 +289,7 @@
                         <input type="checkbox" wire:model.live="checkForUpdates" class="mt-0.5 h-4 w-4 shrink-0 accent-koma">
                         <span>
                             Tell me when a new version is out
-                            <span class="mt-0.5 block text-[12px] font-normal leading-4 text-faint">Fetches one public file from komaengine.com once a day and sends nothing about this site. You can change this later under Updates.</span>
+                            <span class="mt-0.5 block text-[12px] font-normal leading-4 text-faint">Fetches komaengine.com's public release files once a day and sends nothing about this site. You can change this later under Updates.</span>
                         </span>
                     </label>
                 </div>

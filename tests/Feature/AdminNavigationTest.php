@@ -75,7 +75,10 @@ test('themes and plugins are separate menus with plugins and hooks grouped toget
         ->assertOk()
         ->assertSeeInOrder(['Themes', 'Plugins', 'Settings'])
         ->assertDontSee('Themes &amp; Plugins', false)
-        ->assertDontSee('aria-label="Themes submenu"', false)
+        ->assertSee('aria-label="Themes submenu"', false)
+        ->assertSee('data-nav-submenu="themes"', false)
+        ->assertSee(route('admin.themes.add'), false)
+        ->assertSee(route('admin.themes.upload'), false)
         ->assertSee('aria-label="Plugins submenu"', false)
         ->assertSee('data-nav-submenu="plugins"', false);
 
@@ -97,9 +100,10 @@ test('updates screen is restricted to administrators and describes its current s
     $this->actingAs($this->admin)
         ->get(route('admin.updates'))
         ->assertOk()
-        ->assertSee('Update notice')
+        ->assertSee('Current version:')
         ->assertSee('Enable update checks')
-        ->assertSee('KomaEngine never updates itself.');
+        ->assertSee('KomaEngine installs an update only when an administrator starts it on this page,')
+        ->assertSee('or, if automatic patch updates are on, a patch release on its own.');
 
     $editor = User::factory()->create();
     $editor->assignRole('Editor');

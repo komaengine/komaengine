@@ -1,0 +1,13 @@
+{
+    "name": "Keepsake Fixture",
+    "slug": "keepsake",
+    "version": "1.0.0",
+    "description": "Keeps notes in its own table, for the plugin migration and recovery tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\Keepsake\\KeepsakePlugin",
+    "entry": "keepsake.php"
+}

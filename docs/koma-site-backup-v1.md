@@ -41,10 +41,17 @@ application tree or `storage/`, or includes an unsafe path or symbolic link.
 are absolute, contain `.` or `..` segments, duplicate an entry, escape the
 backup root, or disagree with the manifest’s byte size or SHA-256. The database,
 `release/composer.lock`, and encrypted secret bundle must each also have a
-matching file record. Extension records name every enabled plugin/theme and
-inventory its copied manifest/code/assets; application-core identity is captured
-by the release metadata and Composer lock rather than copying a second full app
-tree into every backup.
+matching file record. Extension records name every enabled plugin/theme, and
+since 1.3 every installed one (from `storage/app/extensions/`) whether enabled
+or not, and inventory its copied manifest/code/assets; `enabled` says which
+were in use. Application-core identity is captured by the release metadata and
+Composer lock rather than copying a second full app tree into every backup.
+
+The records keep the v1 shape, so 1.1 tools verify 1.3 backups and 1.3 tools
+restore 1.1 backups unchanged. A restore copies each extension's files to
+`release/extensions/...` as before and, when the restoring release does not
+bundle that slug, also to `storage/app/extensions/<plugins|themes>/<slug>/`,
+where the site loads installed extensions from.
 
 New v1 backups record the authoritative `VERSION`, full source commit (or
 `unavailable` for a development build), build ID, source-dirty state, Composer
@@ -106,8 +113,8 @@ koma:site-backup:restore <absolute-backup-directory> --target-root=<absolute-new
 maintenance mode. The operator must first stop queue workers and schedulers;
 the command cannot prove an external worker or cron job has stopped. The SQLite
 implementation uses an online-consistent mechanism or fails, never a normal
-copy of a live database file. MySQL/MariaDB requires all base tables to be
-InnoDB, then runs `mariadb-dump`/`mysqldump` with `--single-transaction` through
+copy of a live database file. MySQL/MariaDB requires all base tables, plugin tables included, to be
+InnoDB, and the refusal names any that are not; it then runs `mariadb-dump`/`mysqldump` with `--single-transaction` through
 a temporary mode-0600 credentials file. The file is removed before the manifest
 is written; no password or credential contents enter command arguments, logs,
 errors, or the backup. The client receives only the temporary option-file path.

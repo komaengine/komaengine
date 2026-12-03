@@ -3,6 +3,491 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.3.0
+
+1.3.0 also carries every change prepared for 1.2.0, which was never
+published, so these notes cover everything new since 1.1.1. A site can now
+update itself from **Updates** with one click and roll back on its own if
+the update fails, and administrators can install plugins and themes from the
+signed KomaEngine directory or from a ZIP file. Both trust only documents
+signed with KomaEngine's offline Ed25519 release key. Plugins gain extension
+seams (chapter access, admin pages, settings, tables, public routes,
+commands, and account sections), shown by a bundled **Members-only
+chapters** plugin, and **Premium Chapters** is a free plugin in the
+directory. Readers get an account page and password reset by email.
+KomaEngine still contacts komaengine.com only after an administrator turns
+update checks on or acts on **Updates**, **Plugins**, or **Themes**, and
+sends nothing about the site. There is no new core migration. Security
+updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
+
+### Added
+
+- KomaEngine checks documents signed with its offline Ed25519 release key
+  before using them: the update manifest and the plugin and theme directory.
+  See [In-app signatures](docs/SUPPLY_CHAIN.md#in-app-signatures).
+- Health and `php artisan koma:doctor --mode=operational` warn when PHP's
+  sodium extension is missing ("One-click updates and the directory need the
+  PHP sodium extension."). The site stays ready.
+- `KOMA_TRUST_TEST_KEYS` trusts extra signing keys for tests and rehearsals.
+  It is ignored when `APP_ENV` is `production`; while it is honored, Health's
+  Release box says **Test signing keys are trusted**.
+- `KOMA_TEST_UPDATE_FEED` points the update feed, the signed manifest, and
+  release downloads at a test address for rehearsing one-click updates on a
+  test host. Like `KOMA_TRUST_TEST_KEYS` it is ignored when `APP_ENV` is
+  `production`, and while it is honored Updates and Health say so.
+- `scripts/release/koma-sign.sh` makes signing keys and signatures in a
+  container with no network, for maintainers.
+- Plugins and themes can be installed into the site's storage, in
+  `storage/app/extensions/plugins/` and `storage/app/extensions/themes/`, as
+  well as bundled in `plugins/` and `themes/`. Installed extensions persist on
+  the Docker storage volume and across flat-file updates, are included in
+  full-site backups whether enabled or not, and are restored to the installed
+  folder. A bundled extension always wins; an installed one with the same slug
+  is listed as "Shadowed by the bundled copy". The Plugins and Themes screens
+  label each extension Bundled or Installed. The operational doctor warns when
+  the installed folders cannot be created or written (unless
+  `KOMA_EXTENSION_INSTALLS=false`) or sit inside `public/`.
+- **Plugins** in the admin now has **Installed**, **Add new**, **Upload**, and
+  **Hooks**. Add new lists the plugins in the signed KomaEngine directory (it
+  contacts komaengine.com only when you open it, and sends nothing about the
+  site), installs them, and enables them from the card. Upload installs a ZIP
+  and says whether it is a verified directory package. Installed shows where
+  each plugin came from, offers updates after **Check for updates**, deletes
+  disabled installed plugins (their data is kept), runs a plugin's pending
+  database updates, and lists recent installs, updates, and deletes. With
+  `KOMA_EXTENSION_INSTALLS=false` only enabling and disabling remain.
+- **Themes** in the admin now has **Installed**, **Add new**, and **Upload**.
+  Add new shows directory themes with preview images that your server fetches
+  and checks (matching SHA-256, PNG, JPEG, or WebP only, at most 512 KB), so
+  the administrator's browser never loads anything from komaengine.com;
+  install, then activate from the card. Installed adds **Live preview** (the
+  site shows an installed theme to you alone until you end the preview),
+  updates after Check for updates, Delete for an inactive installed theme, and
+  recent operations.
+- `php artisan koma:extension:install`, `update`, `delete`, and `list` install
+  plugins and themes from the signed KomaEngine directory or from a ZIP file,
+  update them from the directory, and delete them, all through the same checks:
+  the directory package must match its signed SHA-256, every package is
+  unpacked safely in staging and must hold one folder named after its slug with
+  a valid manifest of the right type, and a bundled slug is refused. An update
+  keeps the previous copy and restores it if the swap fails. Installing never
+  enables or activates anything, and deleting keeps the extension's data.
+  `KOMA_EXTENSION_INSTALLS=false` turns this off. See
+  [Packages, installs, updates, and deletes](docs/plugin-development.md#packages-installs-updates-and-deletes).
+- For maintainers: `scripts/release/package-extension.sh` builds a directory
+  package from an exact commit with byte-identical output, and
+  `write-update-manifest.sh` and `write-directory-index.sh` write the
+  documents to sign. See
+  [Publishing an update or a directory package](docs/SUPPLY_CHAIN.md#publishing-an-update-or-a-directory-package).
+- Packages and release ZIPs are downloaded only over HTTPS from
+  komaengine.com, without following redirects or sending anything about the
+  site, and unpacked by an extractor that refuses unsafe names, links,
+  encrypted entries, and archives over their size limits.
+- **Updates** answers "Can this site update itself?" with a checklist, each
+  item with what was found and how to fix it: an official release ZIP with
+  unchanged package files (checked against `KOMA-FILES.sha256`; cPanel's PHP
+  handler block in `public/.htaccess` does not count), the website and cron
+  running PHP as the same user, both able to write the application folder and
+  the folder that holds it, `storage/` on the same disk, OPcache off or
+  checking files for changes, the sodium and zip extensions, a scheduler that
+  ran in the last 5 minutes, a SQLite, MySQL, or MariaDB database, enough
+  free disk, and no archive import running.
+  Cron reports its side every 15 minutes, so a new site shows "Cron has not
+  run" until it does. Docker sites see the image update commands, and sites
+  in the Ubuntu guide's `current` layout see the manual guide.
+  `php artisan koma:update:status` (`--json`) prints the same checklist.
+  The page shows only the conditions that fail, with their fixes, and
+  **Health** shows them too.
+- The daily update check, and a new **Check now** button on **Updates**, also
+  fetch the signed `https://komaengine.com/releases/update.json` and show the
+  newest verified release, the oldest version it updates from, and the PHP it
+  needs. **Check now** works with daily checks off; `KOMA_UPDATE_CHECK=false`
+  still stops every request. While test signing keys are trusted, **Updates**
+  says so too.
+- Before an update switches versions, the updater copies the whole database,
+  and a rollback restores the copy and checks every table's row count and
+  checksum. SQLite is copied with `VACUUM INTO`; MySQL and MariaDB use
+  `mysqldump` when cron's PHP can run it and a built-in copier through PDO
+  when it cannot. The copy is not a backup.
+- The updater's first step: once an update is requested, the scheduler's
+  new `koma:update:run` (every minute, one step per run) checks eligibility
+  and the signed manifest again, downloads the release ZIP with its signed
+  SHA-256, unpacks it beside the site as `<folder>.next-<version>`, verifies
+  every file against its `KOMA-FILES.sha256`, version, and build metadata,
+  and lists the site's own files to carry across (`.env`, extensions you
+  added, `public/robots.txt`, `.user.ini`, cPanel's PHP handler lines). The
+  live site is not touched. `koma:update:run --cancel` deletes a staged
+  update, and `koma:update:status` shows its steps.
+- The updater's switch and rollback: under maintenance it copies the
+  database, carries the site's own files and cPanel's PHP handler lines into
+  the staged version, moves `storage/` and an in-tree SQLite database into
+  it, and swaps the folders, keeping the old one as
+  `<folder>.previous-<version>`; the new version then clears caches, links
+  storage, migrates, protects media, and must pass the operational doctor
+  before maintenance ends. A failure before the swap is undone; a failure
+  after it rolls back by itself, restoring the database copy if migrations
+  started, and keeps the new version as `<folder>.failed-<version>`. Every
+  step is journaled first, and
+  [Finish or undo an update by hand](docs/install/recovery.md#finish-or-undo-an-update-by-hand)
+  covers an update that stops part-way. A new Mail setting notifies the
+  administration email when an update finishes or rolls back.
+- The updater recovers from a crash: a run that finds a step stopped
+  part-way (its process died, or held the update lock for over 30 minutes)
+  carries on from the journal, and a step that stops two runs is not tried a
+  third time: the switch is undone or the update rolled back instead. A new
+  version that cannot start at all is rolled back by `artisan` itself on the
+  third try (`bootstrap/update-guard.php`, which otherwise checks that one
+  file is absent). An ended update's record is kept as
+  `storage/app/updates/last.json`. Previous and failed versions and database
+  copies are deleted after 14 days, or once a later update succeeds if that
+  is later; the newest previous version is kept.
+- One-click updates on **Updates**. The page reads as a short status: the
+  current version, when it was last checked, whether a newer release is
+  available, and what stops the site from installing it. When every
+  condition holds and Check now has found a newer verified release, an
+  administrator clicks **Update to** that version: a confirmation names both versions, says the site is
+  in maintenance for a few minutes, and that the copy the update keeps is not
+  a backup. The page then follows the update step by step in plain words,
+  through maintenance (the administrator's browser gets the bypass cookie),
+  can cancel it until the switch, and ends with the result and how long the
+  previous version is kept, shown at the top until dismissed. **Update
+  history** lists the last ten, each with its steps. Newer directory versions
+  of installed plugins and themes are listed too, linking to their pages, and
+  Check now also fetches the directory when any are installed. The
+  dashboard's update notice offers Update now when the site can install the
+  release. Docker installs see the commands to pull or rebuild the image.
+  `KOMA_SELF_UPDATE=false` turns one-click updates off. One-click updates
+  start with 1.3: updating from 1.1.x to 1.3.0 is manual.
+- **Premium Chapters** joins Community as a free, MIT, first-party plugin in
+  the directory: one-time chapter unlocks, one site-wide subscription, and
+  early access, paid through the operator's own Stripe account (KomaEngine
+  takes no cut and never sees the payments). It is not in the release ZIP or
+  the image; install it from **Plugins → Add new**. A site that ran an earlier
+  copy from `plugins/premium-chapters` removes that folder, then installs and
+  enables it; its prices, unlocks, subscriptions, and settings stay. Its
+  Stripe library's telemetry is off. See `docs/premium-chapters.md`.
+- Automatic patch updates, off by default. Turned on under **Updates**
+  (offered while update checks are on and the site can update itself), they
+  install a newer patch release of the installed version (1.3.0 → 1.3.1,
+  never 1.4.0 or 2.0.0) at 03:00 in the site's time zone, through the same
+  checks and rollback as an update started on the page, from the manifest the daily check
+  verified: no extra request. Each version is tried once; one that does not
+  finish waits for an administrator. Each outcome is shown on the dashboard until
+  dismissed and mailed to the administration email when it is set, whatever
+  the Mail setting for updates. Turning update checks off, or
+  `KOMA_SELF_UPDATE=false`, stops them.
+- Plugins can restrict who reads a chapter through the new `chapter.access`
+  filter. One service now decides access for the reader, every page image,
+  and chapter comments. A plugin can only deny, never open a chapter that
+  core hides. Every page image of a denied chapter returns 404. A callback
+  that throws denies access and is shown on the Plugins screen without
+  disabling the plugin. With no plugin using the filter, nothing changes. See
+  [Restricting chapter access](docs/plugin-development.md#restricting-chapter-access).
+- A plugin that restricts chapters can declare `"guards_access": true` in its
+  `plugin.json`. If it then fails to start, Koma keeps it enabled instead of
+  disabling it, and every chapter shows "This chapter cannot be opened right
+  now." with its page images returning 404, until the plugin starts again or
+  staff disable it, which opens its chapters. The Plugins screen marks such a
+  plugin "Guards access" and says when it is closing every chapter. A plugin
+  without the declaration is still disabled when it fails to start. The
+  bundled Members-only plugin declares it. See
+  [Plugins that guard access](docs/plugin-development.md#plugins-that-guard-access).
+- All four built-in themes show a locked page for a chapter a plugin denies:
+  the series and chapter titles, a message, the neighbouring chapters, and a
+  panel the plugin supplies through `reader.locked_panel`, but no pages. It
+  is served with HTTP 403 and `X-Robots-Tag: noindex`. When the plugin asks
+  readers to sign in, the page links to sign-in and returns to the chapter
+  afterwards. Themes without their own `chapter-locked.blade.php` use a
+  built-in fallback; see the
+  [theme guide](docs/theme-development.md#locked-chapters-and-chapter-badges).
+- A plugin that denies a chapter can word the locked page itself:
+  `$decision->deny('reason_code', 'message')` shows that plain text, up to
+  300 characters, in place of core's line. A `sign_in_required` denial still
+  gets the **Sign in** link, and a plugin error always keeps core's message.
+  The bundled Members-only plugin shows its staff-edited message this way,
+  and its panel links signed-out readers to create an account while
+  registration is open. See
+  [What the locked page says](docs/plugin-development.md#what-the-locked-page-says).
+- Chapter lists in all four built-in themes show plain-text badges, such as
+  "Members", that plugins add through the new `chapter.badges` filter.
+- Plugins can add admin pages and sidebar items. A page is a Livewire
+  component at `/admin/plugins/<slug>/…` behind a capability the plugin
+  names, and Livewire checks that capability again on every update. Menu
+  items go at the end of System or under an existing core section through
+  the new `admin.menu` filter, and core items cannot be removed or changed.
+  A plugin's views are available as `<slug>::name`. See
+  [Admin pages and menu items](docs/plugin-development.md#admin-pages-and-menu-items).
+- Plugins can keep their own settings, including secrets encrypted with the
+  application key, under `plugin.<slug>.…`, and can declare capabilities
+  named `<slug>.<name>`. A declared capability is granted to its default
+  roles once, the first time the plugin boots with it, and a grant an
+  operator removes stays removed. See
+  [Settings and capabilities](docs/plugin-development.md#settings-and-capabilities).
+- Plugins can create their own tables with migrations in
+  `database/migrations`. Enabling a plugin on the Plugins screen runs its
+  pending migrations first, and a plugin whose migration fails stays disabled
+  with the error shown. An update's single `php artisan migrate --force` (the
+  `migrate` service in Docker) also runs enabled plugins' migrations, and
+  `koma:doctor`, **System → Health**, and the Plugins screen report one still
+  pending. Disabling a plugin keeps its tables. Full-site backups already
+  contained the whole database and enabled plugins' files; the guides now say
+  how to put a plugin back after a restore. See
+  [Database tables](docs/plugin-development.md#database-tables).
+- Plugins can declare public routes at `/plugins/<slug>/…`, in the web group
+  with sessions and CSRF checks like core's pages, and webhooks at
+  `/webhooks/<slug>/…`, outside it: no session, no CSRF check, and 120
+  requests a minute per address. A disabled plugin's routes answer 404, and
+  enabling or disabling a plugin deletes a cached route file. Every other
+  route keeps its CSRF check. See
+  [Public pages and webhooks](docs/plugin-development.md#public-pages-and-webhooks).
+- Plugins can add artisan commands named `<slug>:<name>` and run them from
+  Koma's scheduler, hourly or daily for example. Commands exist only while
+  the plugin is enabled and can never replace a core command. Scheduled
+  tasks run in the background and never overlap themselves, so core's own
+  tasks keep their timing. A command that cannot be built is shown on the
+  Plugins screen without stopping any other command. The bundled Hello Koma
+  example adds `hello-koma:greet` and runs it once a day. See
+  [Commands and scheduled tasks](docs/plugin-development.md#commands-and-scheduled-tasks).
+- A bundled **Members-only chapters** plugin, disabled until an operator
+  enables it under **Admin → Plugins**. Staff with the new "Manage
+  members-only chapters" capability (Administrators and Editors by default)
+  mark chapters under **Series & Chapters → Members-only**. Signed-out
+  readers then get the locked page with a sign-in link and an editable
+  message instead of the pages, page images return 404, and chapter lists
+  show a "Members" badge. Signed-in readers read as before. The plugin guide
+  now walks through how it is built; see
+  [Walkthrough: Members-only chapters](docs/plugin-development.md#walkthrough-members-only-chapters).
+- **Admin → Plugins → Hooks** lists every hook core fires, including six it
+  left out (`comment.created`, `user.registered`, `archive.import.finished`,
+  and the three archive import filters), and says which enabled plugins, or
+  KomaEngine itself, use each one on this site.
+- Signed-in readers and staff have an account page at `/account`, linked as
+  **Account** in the header of all four built-in themes and as **Your
+  account** in the admin account menu. Readers can change their name and
+  email (a new email needs the current password) and their password, which
+  signs them out on their other devices. The page lists their ten newest
+  comments, with every comment at **View all**, then **Sign out** and a line
+  saying to contact the site to close the account. A comment on a series the
+  reader can no longer see shows no title or link. Changes are limited to six
+  a minute per reader (`koma.account.update_rate_limit_per_minute`). Themes
+  without their own `account.blade.php` and `account-comments.blade.php` use
+  a built-in fallback; see the
+  [theme guide](docs/theme-development.md#the-account-page).
+- Readers and staff can reset a forgotten password by email, while mail
+  goes through SMTP or sendmail with a From address set: the sign-in page
+  then shows **Forgot your password?**. The request page answers the same
+  for every address, is limited to five requests a minute per IP address
+  and five an hour per email address on top of one link a minute per
+  account, and says when the email could not be sent. The link lasts 60
+  minutes, is built from `APP_URL`, and works once; after a reset the
+  reader signs in again and every other device is signed out. In log mode
+  the link is hidden and the reset pages answer 404. A changed account email
+  also sends a notice to the old address. See the
+  [install guide](docs/install/README.md#mail).
+- Plugins can add sections to the account page with
+  `$context->accountSection()`, below core's own comments section; a section
+  that fails is left out and shown on the Plugins screen. See
+  [Reader account sections](docs/plugin-development.md#reader-account-sections).
+- Two theme-neutral classes, `koma-button` (with `koma-button-quiet`) and
+  `koma-link`, are styled by every built-in theme in its own accent, so plugin
+  buttons and links look right without theme-specific classes. The
+  Members-only panel's account link uses `koma-link`. See
+  [Buttons and links](docs/plugin-development.md#buttons-and-links).
+
+### Changed
+
+- **Updates** no longer says that KomaEngine never updates itself (1.1.0):
+  it installs an update only when an administrator starts it there, or, if
+  automatic patch updates are on, a patch release on its own. Under **What
+  checking sends** it lists every request to komaengine.com (update checks,
+  Check now, starting an update, and Add new), each of which still sends
+  nothing about the site.
+- Plugin and theme manifests are checked before anything loads. A slug must be
+  1 to 64 lower-case letters, digits, and hyphens, starting with a letter or
+  digit; a plugin's `entry` must be a file inside its own folder; two folders
+  with the same slug both stay out; and a theme `accent` must be `#rrggbb` or
+  `oklch(L C H)`, or the default is used. **A third-party plugin or theme with
+  an invalid slug, or a plugin whose entry file lies outside its folder, no
+  longer loads**; the Plugins and Themes screens list such folders under
+  **Not loaded** with the reason. The built-in plugins and themes are
+  unaffected.
+- `php artisan koma:archive-temp:clean` also removes stale workspaces from
+  `storage/app/extension-staging/`, where extension installs stage their
+  files.
+- Health now lists the doctor's warnings under Readiness and counts each as
+  an item that needs attention, so a reserved series permalink base shows
+  there too, not only in `koma:doctor`.
+- The capability matrix on **Users & Roles** lists every capability: the five
+  it left out (manage genres and tags, view analytics, manage settings,
+  manage themes, manage plugins) and each enabled plugin's, marked with the
+  plugin's name.
+- A MySQL or MariaDB backup refused because a table is not InnoDB now names
+  each such table and its engine.
+- `plugins` and `webhooks` can no longer be chosen as the series permalink
+  base, as they now hold plugin routes.
+- `account`, `forgot-password`, and `reset-password` can no longer be chosen
+  as the series permalink base. `koma:doctor` warns, without failing, when a
+  site already uses one of them.
+- Every signed-in web request now checks that the account's password has
+  not changed since that session began (Laravel's `AuthenticateSession`), so
+  a password change signs the account out everywhere else. Sessions from
+  before the upgrade stay signed in.
+- The plugin guide now says that plugin public routes skip the private-series
+  and mature-content checks core's series and reader pages make, and how a
+  plugin adds them; see
+  [Public pages and webhooks](docs/plugin-development.md#public-pages-and-webhooks).
+- KomaEngine has no Pro edition or paid add-on modules. The installer's S3
+  and R2 choices and the storage note under **Settings** now say object
+  storage is not supported yet, instead of calling it a planned Pro feature,
+  and the README and the plugin guide no longer describe Pro plans. Koma
+  Cloud, managed hosting, is still planned and not available.
+
+### Security
+
+- `laravel/framework` is updated from 12.69.0 to 12.75.0 for three
+  advisories published after 1.1.1, and the release check's dependency
+  audit refuses the earlier versions:
+  - CVE-2026-128083 (GHSA-63hm-g96r-2m2q, low, November 13, 2026): task
+    output injection in Laravel's `Concurrency` process driver, fixed in
+    12.71.0. KomaEngine and its bundled plugins do not use `Concurrency`,
+    but a plugin could;
+  - CVE-2026-142612 (GHSA-8h64-cpq2-9h2g, high, December 3, 2026): a denial
+    of service through a crafted JSON request body, fixed in 12.74.0;
+  - CVE-2026-142611 (GHSA-cq3g-fj94-c8p3, medium, December 3, 2026): a
+    validation bypass with an empty array key, fixed in 12.73.0.
+
+  Only `laravel/framework` moves for these, and `composer.json` is
+  unchanged.
+- Symfony components are updated for advisories published on November 25,
+  2026, and the release check's dependency audit refuses the earlier
+  versions:
+  - `symfony/http-kernel` 7.4.23 to 7.4.24: CVE-2026-133743 (forwarded
+    headers on inline fragments can change the URLs `asset()` and
+    `absolute_url()` generate; an incomplete fix for CVE-2026-123339);
+  - `symfony/mailer` 7.4.14 to 7.4.24: CVE-2026-133751 (a man in the middle
+    can bypass `require_tls`) and CVE-2026-133755 (replies injected right
+    after STARTTLS are trusted);
+  - `symfony/routing` 7.4.23 to 7.4.24: CVE-2026-133746 and CVE-2026-133754
+    (the URL generator can still produce URLs to another host, including
+    through host placeholder values).
+
+  `symfony/http-foundation` and `symfony/mime` move to 7.4.24 because the
+  fixed versions require them. No other package changes, and `composer.json`
+  is unchanged.
+- The container image runs PHP 8.4.28 (8.4.27 before), released November 19,
+  2026 with fixes that include PHP-FPM request smuggling through an unread
+  request body (GHSA-qc49-hpvq-g2w6) and two flaws that can lead to remote
+  code execution: partially overwritten session files (GHSA-fm2m-fjf5-v3cp)
+  and a use-after-free in the timezone cache (GHSA-gr4f-wgx5-jpfv). The
+  flat-file ZIP runs on the host's own PHP; update it to 8.3.37, 8.4.28, or
+  8.5.13 or later. The PHP compatibility tests move to those versions.
+- The Docker Compose database is MariaDB 11.8.10 (11.8.9 before), a
+  security release, and the optional Adminer database tool (the `tools`
+  profile) is 6.3.1 (6.1.0 before), which fixes SQL and HTML injection
+  flaws. Existing databases need no upgrade step within 11.8.
+- The image is built with Node 22.23.5 and Composer 2.11.3, both security
+  releases. Composer 2.11.3 fixes GHSA-374h-4mh9-7rpm, code execution when
+  Composer runs in a directory an attacker prepared. Neither tool is in the
+  ZIP or the image.
+- In the Docker image, Apache no longer adds its own expiry to images that
+  KomaEngine serves. Before, manga pages, covers, and thumbnails under
+  `/media` carried PHP's `Cache-Control: private, no-store` and also a second
+  `Cache-Control: max-age=604800` with an `Expires` date a week ahead.
+  Conforming caches obey `no-store`, but conflicting headers leave the result
+  to each cache. The site logo and icon got the same week-long expiry beside
+  their year-long `immutable` header. Static image files keep the week-long
+  expiry.
+- The site logo and icon are served only from inside the media folder, as
+  pages and covers already were: a branding file that is a symbolic link to a
+  file elsewhere now returns 404 instead of that file. A page whose stored
+  path climbs out of the media folder returns 404 instead of a server error.
+
+### Fixed
+
+- The [Ubuntu server guide](docs/install/ubuntu-vps.md) no longer installs
+  Apache next to Nginx. Its package list named Ubuntu's `php` package, which
+  pulls in `libapache2-mod-php8.3` and Apache. Apache then failed to start
+  because Nginx held port 80, but stayed enabled, so the two raced for the
+  port at every boot. The list now names only `php-cli` and `php-fpm`, step 2
+  checks that Apache is not installed, and the guide and
+  [troubleshooting](docs/install/troubleshooting.md) say how to remove it
+  from a server set up with the earlier list. Found while verifying 1.1.1.
+
+### Upgrade notes
+
+For operators:
+
+- Update from 1.1.x by hand, as before:
+  [Update and rollback](docs/install/shared-hosting.md#update-and-rollback)
+  for the release ZIP, or a new image for Docker
+  ([Safe update outline](docs/install/docker.md#safe-update-outline)).
+  One-click updates start once a site runs 1.3.0.
+- There is no new core migration: the update's one `php artisan migrate
+  --force` (the `migrate` service in Docker) has nothing to run for core.
+  The Members-only plugin is in the package and stays off after the upgrade.
+  Enabling it under **Admin → Plugins** creates its one table,
+  `plugin_members_only_chapters`; disabling it opens its chapters again and
+  keeps the table.
+- One-click updates need PHP's `sodium` and `zip` extensions, the website
+  and cron running PHP as the same user, and the other conditions
+  **Updates** lists; Docker sites keep updating by image.
+  `KOMA_SELF_UPDATE=false` turns one-click and automatic updates off.
+  Installing from the directory also needs `sodium`.
+- Update checks stay off until an administrator turns them on. Once on, the
+  daily check also fetches the signed `update.json` and its signature;
+  **Check now** works even while daily checks are off.
+  `KOMA_UPDATE_CHECK=false` still stops every request.
+- Installing, updating, and deleting plugins and themes from the admin is
+  on; `KOMA_EXTENSION_INSTALLS=false` leaves only enabling and disabling.
+  Installed extensions live in `storage/app/extensions/`.
+- A third-party plugin or theme with an invalid slug, or a plugin whose entry
+  file lies outside its folder, no longer loads. After the upgrade, look for
+  it under **Not loaded** on the Plugins and Themes screens.
+- A site whose series permalink base is `account`, `forgot-password`,
+  `reset-password`, `plugins`, or `webhooks` now shares that path with core
+  pages, so some series URLs may not open, and `koma:doctor` warns. Choose
+  another base under **Settings → Permalinks**.
+- Password reset appears only once mail goes through SMTP or sendmail with a
+  From address set. The link in the email is built from `APP_URL`, so it must
+  be the site's public address.
+- Nobody is signed out by the upgrade. From then on, changing a password
+  signs that account out on its other devices.
+- A Docker env file copied from the 1.1.1 `.env.docker.example` sets
+  `KOMA_RELEASE_VERSION=1.1.1`, and the image build stops because it no
+  longer matches `VERSION`. Set it to `1.3.0` or delete the line. A
+  `KOMA_APP_IMAGE` that names `1.1.1` keeps running 1.1.1 until it names
+  `1.3.0`, and a plugin or theme image built `FROM` the 1.1.1 image needs
+  rebuilding from `1.3.0`.
+
+For plugin authors:
+
+- A plugin that uses any of the new seams should set `"requires": { "koma":
+  "1.3.0" }` in `plugin.json`, as the bundled Members-only plugin does, so
+  that 1.1.x does not load it. The new names follow one pattern: hooks
+  `chapter.access`, `reader.locked_panel`, `chapter.badges`, and
+  `admin.menu`; settings `plugin.<slug>.…`; capabilities `<slug>.<name>`;
+  tables `plugin_<slug>_…`; commands `<slug>:<name>`; and routes under
+  `/plugins/<slug>/`, `/admin/plugins/<slug>/`, and `/webhooks/<slug>/`.
+- Restrict chapters only through `chapter.access`. It is the one decision
+  for the reader, every page image, and comments, it runs after core's own
+  checks, and it can only deny. A check in a `reader.view` action would miss
+  the page images, and `reader.view` now fires only once access allows the
+  chapter. A plugin that restricts chapters should also declare
+  `"guards_access": true`.
+- Plugin tables are in every full-site backup, which has always dumped the
+  whole database; enabled plugins' files are under
+  `release/extensions/plugins/<slug>`. A restore runs no migration, so put
+  the same plugin version back from there before the restored site starts;
+  otherwise the plugin is disabled at first boot and its tables are kept. On
+  MySQL and MariaDB keep plugin tables on InnoDB, or the backup refuses to
+  run and names the table. Put the table name in each migration's file name:
+  Koma refuses to enable a plugin whose migration name matches one in core
+  or another plugin.
+- Check a plugin's slug and `entry` against the manifest rules under
+  **Changed**: one that breaks them no longer loads. To list a plugin or
+  theme in the directory, see
+  [Packages, installs, updates, and deletes](docs/plugin-development.md#packages-installs-updates-and-deletes).
+
 ## 1.1.1
 
 Fixes for the two issues found while verifying 1.1.0 from outside: **Health**

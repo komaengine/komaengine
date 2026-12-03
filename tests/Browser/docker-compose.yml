@@ -46,6 +46,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      directory:
+        condition: service_started
     ports:
       - "${KOMA_QA_APP_PORT:?Set KOMA_QA_APP_PORT}:80"
     healthcheck:
@@ -74,8 +76,24 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Answers as komaengine.com on this stack's network only, with the run's
+  # throwaway certificate, serving the locally signed directory index and its
+  # package for the plugin directory journey.
+  directory:
+    image: ${KOMA_QA_PHP_CLI_IMAGE:?Set KOMA_QA_PHP_CLI_IMAGE}
+    command: ["php", "/support/directory-server.php"]
+    volumes:
+      - ${KOMA_QA_DIRECTORY_SITE:?Set KOMA_QA_DIRECTORY_SITE}:/site:ro
+      - ${KOMA_QA_DIRECTORY_TLS:?Set KOMA_QA_DIRECTORY_TLS}:/ca:ro
+      - ./support/directory-server.php:/support/directory-server.php:ro
+    networks:
+      default:
+        aliases:
+          - komaengine.com
+    restart: "no"
+
   db:
-    image: mariadb:11.8.9-noble@sha256:79d59758afc91b89b120b0a8904d637f5a3b3e1c4900f29b740d6d46c72fef68
+    image: mariadb:11.8.10-noble@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
     environment:
       MARIADB_DATABASE: koma_browser
       MARIADB_USER: koma_browser

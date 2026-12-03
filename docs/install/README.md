@@ -63,6 +63,33 @@ database password and the secret key. Each guide shows how to unpack the ZIP
 installer checks this and will not continue until the document root is
 correct.
 
+## Mail
+
+KomaEngine starts in **log mode**: mail it would send is written to
+`storage/logs` instead and never leaves the server. That is enough to run a
+site, but readers cannot reset a forgotten password.
+
+To send real mail, open **Settings → Mail** in the admin:
+
+1. Set the **From address** to one your mail host lets you send as, and a
+   **From name**.
+2. Under **How mail is sent**, choose **SMTP server** and fill in the host,
+   port, encryption, username, and password your mail provider gives you
+   (or choose sendmail on a server that has it). The password is encrypted
+   with the application key before it is stored.
+3. Save, then use **Send a test message**, which goes to the administration
+   email under **General**. Check that it arrived.
+
+While mail goes through SMTP or sendmail and a From address is set, the
+sign-in page shows **Forgot your password?** and readers can reset their
+password by email; in log mode the link is hidden and the reset pages answer
+404. A changed account email also sends a notice to the old address.
+
+Reset links are built from `APP_URL`, so it must be the site's real address,
+`https://` and any subdirectory included. A wrong `APP_URL` sends readers a
+link to the wrong place. Docker operators can also set the `MAIL_*`
+variables in their environment file instead of using the screen.
+
 ## After installing
 
 - **Back up**: the [recovery guide](recovery.md) covers full-site backup,

@@ -31,7 +31,7 @@ x-koma-environment: &koma-environment
   MAIL_MAILER: log
 
 x-koma-build-args: &koma-build-args
-  KOMA_RELEASE_VERSION: ${KOMA_RELEASE_VERSION:-1.1.1}
+  KOMA_RELEASE_VERSION: ${KOMA_RELEASE_VERSION:-1.3.0}
   KOMA_RELEASE_COMMIT: ${KOMA_RELEASE_COMMIT:-unavailable}
   KOMA_RELEASE_DIRTY: ${KOMA_RELEASE_DIRTY:-unknown}
   KOMA_RELEASE_BUILD_ID: ${KOMA_RELEASE_BUILD_ID:-development}
@@ -104,7 +104,7 @@ services:
         condition: service_completed_successfully
 
   db:
-    image: mariadb:11.8.9-noble@sha256:79d59758afc91b89b120b0a8904d637f5a3b3e1c4900f29b740d6d46c72fef68
+    image: mariadb:11.8.10-noble@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
     restart: unless-stopped
     logging: *koma-logging
     environment:
@@ -121,7 +121,7 @@ services:
       retries: 12
 
   adminer:
-    image: adminer:6.1.0-standalone@sha256:7be7f81fcb43980548639c82b04f747f057bd43d54d3a3a561453185fe4c40a4
+    image: adminer:6.3.1-standalone@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
     profiles: ["tools"]
     restart: unless-stopped
     logging: *koma-logging

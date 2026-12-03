@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Branding\SiteBranding;
-use Illuminate\Support\Facades\Storage;
+use App\Media\MediaDelivery;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
@@ -18,19 +18,11 @@ class BrandingController extends Controller
         'jpg' => 'image/jpeg',
     ];
 
-    public function __invoke(string $file): BinaryFileResponse
+    public function __invoke(string $file, MediaDelivery $media): BinaryFileResponse
     {
-        $disk = Storage::disk('media');
-        $path = SiteBranding::DIRECTORY.'/'.$file;
-
-        abort_unless($disk->exists($path), 404);
-
-        $response = response()->file($disk->path($path), [
-            'Content-Type' => self::MIME_TYPES[pathinfo($file, PATHINFO_EXTENSION)],
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
-        $response->headers->set('Cache-Control', 'public, max-age=31536000, immutable');
-
-        return $response;
+        return $media->immutableFile(
+            SiteBranding::DIRECTORY.'/'.$file,
+            self::MIME_TYPES[pathinfo($file, PATHINFO_EXTENSION)],
+        );
     }
 }

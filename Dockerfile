@@ -4,7 +4,7 @@
 # frontend newer than the one built into BuildKit, so we use the built-in.
 
 # ---- Stage 1: compile front-end assets with Vite/Tailwind ----
-FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS assets
+FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS assets
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -13,9 +13,9 @@ COPY resources resources
 RUN npm run build
 
 # ---- Stage 2: runtime (Apache + PHP-FPM 8.4) ----
-FROM php:8.4.27-fpm-bookworm@sha256:1e3a12968ba1eeba4c23f4e8e550b3777817330c58cce1e53f4bd97f20a15671 AS runtime
+FROM php:8.4.28-fpm-bookworm@sha256:54ce0ded7582385bf6b522aff920d2eff5ec60da9476d8c52ce6aa69c9c5c7cb AS runtime
 
-ARG KOMA_RELEASE_VERSION=1.1.1
+ARG KOMA_RELEASE_VERSION=1.3.0
 ARG KOMA_RELEASE_COMMIT=unavailable
 ARG KOMA_RELEASE_DIRTY=unknown
 ARG KOMA_RELEASE_BUILD_ID=development
@@ -80,7 +80,7 @@ RUN set -eu; \
     echo "ServerName localhost" >> /etc/apache2/apache2.conf; \
     apt-get clean; rm -rf /var/lib/apt/lists/*
 
-COPY --from=composer:2.11.2@sha256:5bcb28b8d0edc4091125f8218f9d088f998bdfc843f8fbb9a4beb4dcd8625684 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.3@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 

@@ -67,6 +67,7 @@
                     @if (auth()->user()->canAccessAdmin())
                         <a href="{{ route('admin.dashboard') }}" class="ks-button quiet">Dashboard</a>
                     @endif
+                    <a href="{{ route('account') }}" class="ks-button quiet"@if (request()->routeIs('account', 'account.*')) aria-current="page"@endif>Account</a>
                     <form action="{{ route('logout') }}" method="POST">@csrf<button class="ks-button dark" type="submit">Sign out</button></form>
                 @else
                     <a href="{{ route('login') }}" class="ks-button dark">Sign in</a>
@@ -87,6 +88,7 @@
                         @if (auth()->user()->canAccessAdmin())
                             <a href="{{ route('admin.dashboard') }}">Dashboard</a>
                         @endif
+                        <a href="{{ route('account') }}"@if (request()->routeIs('account', 'account.*')) aria-current="page"@endif>Account</a>
                         <form action="{{ route('logout') }}" method="POST">@csrf<button type="submit">Sign out</button></form>
                     @else
                         <a href="{{ route('login') }}">Sign in</a>

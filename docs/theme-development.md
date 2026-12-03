@@ -16,8 +16,8 @@ cp -R themes/aozora themes/paper-moon
 
 In `themes/paper-moon/theme.json`, change `name` to `Paper Moon` and `slug` to
 `paper-moon`, and set your own `author`, `description`, and `accent`. Slugs
-must be unique: two themes with the same slug collide, and only one of them is
-used. Then edit the views in `views/` and the files in `assets/`, and activate
+must be unique: two themes with the same slug collide, and neither is
+loaded. Then edit the views in `views/` and the files in `assets/`, and activate
 the theme under **Admin → Themes** (`/admin/themes`). The sections below
 describe what each part must provide.
 
@@ -42,7 +42,14 @@ Each theme directory must contain a valid JSON manifest:
 ```
 
 `slug` is the stable lowercase kebab-case identifier (for example,
-`paper-moon`). `requires.koma` and
+`paper-moon`): 1 to 64 lower-case letters, digits, and hyphens, starting with
+a letter or digit. A theme whose slug breaks that rule, whose `theme.json` is
+not a JSON object, or whose slug another theme folder also uses is not loaded;
+the Themes screen lists it under **Not loaded** with the reason, and the site
+falls back to another theme if it was active. `accent` is printed into the
+page's styles, so it must be a plain colour: `#rrggbb`, or `oklch(L C H)` with
+numbers only, as the built-in themes use; anything else is replaced with the
+default `#2f6df6`. `requires.koma` and
 `requires.php` are minimum versions and use the existing activation gate.
 `preview` is a path relative to the theme root. PNG, JPEG, GIF, WebP, AVIF, and
 SVG previews are supported; 1280×800 (16:10) is recommended. Missing, invalid,
@@ -75,12 +82,91 @@ minimal application templates provide them:
 | Template | Variables / responsibility |
 |---|---|
 | `mature-gate.blade.php` | No controller variables; must POST to the named confirm/decline routes |
+| `chapter-locked.blade.php` | `$series`, `$chapter` (its `pages` relation is empty), `$prev`, `$next`, `$decision` (`ChapterAccessDecision`), `$message` (plain text), `$signInUrl` (`string|null`); rendered with HTTP 403 when a plugin locks a chapter (see below) |
 | `partials/comments.blade.php` | `$series`, optional `$chapter`, `$comments`; owns signed-out, composer, validation, pending, empty, deleted, reporting, and pagination states |
 | `partials/comment-item.blade.php` | `$comment`, `$series`, `$viewer`; preserves escaped plain-text output and policy-gated actions |
+| `account.blade.php` | `$user`, `$sections` (rendered account sections), `$saved` (`'profile'`, `'password'`, or null); plain forms that PUT to the named profile and password routes, with errors from the `profile` and `password` bags (see below) |
+| `account-comments.blade.php` | `$user`, `$comments` (paginator of rows); the reader's full comment list |
+| `partials/account-comment-list.blade.php` | `$comments` (rows from `App\Community\AccountComments`); the list both account views show, and its empty state |
 
 Use `@extends('theme::layout')`, `@include('theme::…')`, and named routes so
 fallback templates keep working after activation. Do not assume a specific
 database driver, storage path, hostname, or installation subdirectory.
+
+## Locked chapters and chapter badges
+
+A plugin can lock a chapter for some readers (see
+[Restricting chapter access](plugin-development.md#restricting-chapter-access)).
+The reader then renders `chapter-locked.blade.php` instead of
+`reader.blade.php`, with HTTP 403, and the chapter's pages never reach the
+template. Show the series and chapter titles, `$message` (the denying
+plugin's own words or core's, plain text to print with `{{ }}`), a **Sign
+in** link to `$signInUrl` when it is set (signing in returns to the chapter),
+links to `$prev`, `$next`, and the series, and the plugin's panel:
+
+```blade
+<x-chapter-locked-panel :decision="$decision" :chapter="$chapter" />
+```
+
+The panel renders nothing when no plugin supplies one. Plugin markup in it is
+trusted; plain strings are escaped.
+
+Plugins can also label chapters in lists, for example "Members". Ask once per
+rendered list, so a plugin can look up every chapter in one query, and print
+each chapter's labels with the badge component, which escapes them:
+
+```blade
+@php($badges = \App\Support\Koma::chapterBadges($chapters))
+@foreach ($chapters as $chapter)
+    … {{ $chapter->title }} <x-chapter-badges :labels="$badges[$chapter->id] ?? []" />
+@endforeach
+```
+
+Style `.chapter-locked-panel`, `.chapter-badges`, and `.chapter-badge` in your
+theme's CSS. The built-in themes reuse their age-gate card for the locked page.
+
+## The account page
+
+Signed-in readers and staff have an account page at `route('account')`,
+rendered with `account.blade.php` in your layout. Theme layouts do not load
+Livewire, so the page is plain forms. From top to bottom it shows:
+
+- **Profile:** `name`, `email`, and `current_password` (needed only for a new
+  email), sent with `@method('PUT')` to `route('account.profile.update')`.
+  Show errors with `@error('email', 'profile')` and `old()`, and "Profile
+  saved." when `$saved === 'profile'`.
+- **Password:** `current_password`, `password`, and `password_confirmation`
+  to `route('account.password.update')`, errors in the `password` bag, and a
+  confirmation when `$saved === 'password'`. A change signs the reader out on
+  their other devices; say so beside the form.
+- **Sections:** each entry of `$sections` has a `title`, `html` (already
+  rendered and safe to print with `{{ }}`), and a `url` for **View all** or
+  null. Core's **Your comments** is first; plugins' follow. Print them in
+  order and add nothing between them.
+- **Sign out** (POST to `route('logout')`) and a line saying to contact the
+  site to close the account.
+
+`account-comments.blade.php` shows every comment, twenty to a page, with
+`{{ $comments->links('theme::pagination') }}`. Each row has an `excerpt`,
+`where` and `url` (both null when the reader may no longer see the series, and
+`url` alone null when the thread is gone), `posted_at`, and a `status`
+label. Print each with `{{ }}`.
+
+Add an **Account** link to `route('account')` before **Sign out** wherever
+your layout shows the signed-in reader's actions, the mobile menu included,
+with `aria-current="page"` while `request()->routeIs('account', 'account.*')`.
+
+### Buttons and links
+
+Plugin markup and the account views use two theme-neutral classes. Style
+them in your theme's accent:
+
+- `koma-button` for a primary button or a link that acts like one, and
+  `koma-button koma-button-quiet` for a secondary one;
+- `koma-link` for a link in running text: the accent color, underlined.
+
+Your theme's own `a` reset must not hide them: a `koma-link` must still read
+as a link.
 
 ## Assets
 
@@ -139,6 +225,10 @@ it yourself.
 - Exercise safe and mature catalogs, empty/search results, private staff
   previews, long titles, all reader modes, comment states, pagination, and
   missing media before release.
+- Check the account page signed in: both forms with errors and after saving,
+  an empty and a paged comment list, a plugin section, and the **Account**
+  link on desktop and in the mobile menu. Style `koma-button`,
+  `koma-button-quiet`, and `koma-link`.
 
 Administrators can inspect previews and activate compatible themes under
 **Admin → Themes** (`/admin/themes`). Activation remains subject to the
@@ -147,8 +237,16 @@ rendering.
 
 ## Installing and keeping a theme
 
-A theme is a directory under `themes/` in the application. How it gets there
-depends on how KomaEngine is installed:
+Like plugins, themes are **bundled**, in `themes/` in the application, or
+**installed**, in `storage/app/extensions/themes/<slug>/`, which is part of
+`storage/` and so persists on the Docker storage volume and across flat-file
+updates. A bundled theme always wins: an installed theme with the same slug is
+listed under **Not loaded** as "Shadowed by the bundled copy". Installed
+themes' views, assets, and previews follow the same rules as bundled ones, and
+each theme card says which kind it is.
+
+A bundled theme is a directory under `themes/` in the application. How it gets
+there depends on how KomaEngine is installed:
 
 - **Docker Compose from a source checkout:** the image copies `themes/` when it
   is built. Put the theme in the checkout's `themes/` directory and run
@@ -157,7 +255,7 @@ depends on how KomaEngine is installed:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.1.1
+  FROM ghcr.io/komaengine/komaengine:1.3.0
   COPY paper-moon /var/www/html/themes/paper-moon
   ```
 
@@ -166,5 +264,30 @@ depends on how KomaEngine is installed:
   your theme into each new release when you
   [update](install/shared-hosting.md#update-and-rollback).
 
-Full-site backups include the active theme's files, so a restore brings it back
-with the rest of the site.
+In the admin, **Themes** has three tabs:
+
+- **Installed** lists every theme with where it came from, Activate,
+  **Live preview** for an installed theme (the site renders it for you alone,
+  in this browser session, until you end the preview on the Themes screen;
+  visitors keep seeing the active theme), **Update to x.y.z** after **Check for
+  updates**, Delete for an installed theme that is not active, and the recent
+  installs, updates, and deletes. Opening it never contacts komaengine.com.
+- **Add new** lists the themes in the signed KomaEngine directory with their
+  preview images. Your server fetches each preview, keeps it only if it
+  matches the SHA-256 in the signed index and is a PNG, JPEG, or WebP of at
+  most 512 KB and 4096 pixels a side (never SVG), and serves it to you from the
+  admin, so your browser never loads anything from komaengine.com. A preview
+  that fails falls back to plain artwork. Install a theme, then activate it
+  from the same card.
+- **Upload** installs a theme ZIP from your computer and says whether it is a
+  verified directory package.
+
+A theme package follows the same rules as a plugin package, with `theme.json`
+at its root; see
+[Packages, installs, updates, and deletes](plugin-development.md#packages-installs-updates-and-deletes).
+Install, update, list, and delete themes with the same `koma:extension:*`
+commands and `theme` as the type. A theme must not be active to be deleted.
+
+Full-site backups include the active theme's files and every installed theme,
+so a restore brings them back with the rest of the site; installed themes go
+back into `storage/app/extensions/themes/`.

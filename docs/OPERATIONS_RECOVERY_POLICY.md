@@ -89,11 +89,12 @@ mirror-and-delete transfer option as a retention mechanism.
 
 Temporary archive workspaces and retained sources are handled differently:
 
-- `storage/app/archive-import-temp/` and `storage/app/archive-temp/` may hold
-  leftovers after a process is killed. `koma:archive-temp:clean` previews by
+- `storage/app/archive-import-temp/`, `storage/app/archive-temp/`,
+  `storage/app/extension-staging/`, and `storage/app/updates/downloads/` may
+  hold leftovers after a process is killed. `koma:archive-temp:clean` previews by
   default and deletes only with `--force`. Its seven-day default (one-day
   minimum) is an eligibility hint: it also confines itself to UUID-named
-  directories in those two roots, refuses links, leaves import workspaces alone
+  directories in those four roots, refuses links, leaves import workspaces alone
   while an import runs or when that cannot be determined, and re-checks each
   workspace before deleting it. It is not scheduled.
 - `storage/app/private/` includes failed and retryable source archives. Never

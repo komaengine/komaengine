@@ -40,12 +40,17 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach ($capabilities as $label => $rolesGranted)
+                    @foreach ($capabilities as $capability)
                         <tr>
-                            <td class="border-b border-line-soft py-2.5 pr-4 font-semibold text-[#57524c]">{{ $label }}</td>
+                            <td class="border-b border-line-soft py-2.5 pr-4 font-semibold text-[#57524c]">
+                                {{ $capability['label'] }}
+                                @if ($capability['source'])
+                                    <span class="ml-1 text-[11.5px] font-semibold text-faint">· {{ $capability['source'] }} plugin</span>
+                                @endif
+                            </td>
                             @foreach ($roleNames as $role)
                                 <td class="border-b border-line-soft px-3 py-2.5 text-center">
-                                    @if ($rolesGranted[$role])
+                                    @if ($capability['roles'][$role])
                                         <span class="text-koma">●</span>
                                     @else
                                         <span class="text-[#dcd4cb]">—</span>

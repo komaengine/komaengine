@@ -1,0 +1,13 @@
+{
+    "name": "Chapter Gate Fixture",
+    "slug": "chapter-gate",
+    "version": "1.0.0",
+    "description": "Restricts chapters through chapter.access as each access test asks.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\ChapterGatePlugin",
+    "entry": "chapter-gate.php"
+}

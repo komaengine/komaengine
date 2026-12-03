@@ -4,9 +4,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$ROOT/scripts/release/image-lock.env"
-# Maintainer freezes of published releases: 1.1.0, the last one and the
-# default, and 1.0.1, for sites that skipped 1.1.0. No other predecessor runs.
+# Maintainer freezes of published releases: 1.1.1, the last one and the
+# default, then 1.1.0 and 1.0.1, for sites that skipped a release. No other
+# predecessor runs.
 APPROVED_PREDECESSORS=(
+    '8c2d0a3880a3a14d4b11fa56eb3007fedb6a62ab'
     'cb11dbe7a115f790e36a2f05f49df8d2d159f9b2'
     '55555d3c2f5a5367d21079da528a9c2637ae2834'
 )
@@ -67,8 +69,9 @@ Modes:
   --safety-smoke  Exercise hard guards and failure cleanup for every exposed phase.
 
 Options:
-  --predecessor-ref HASH  Approved release freeze: 1.1.0 cb11dbe7a115f790e36a2f05f49df8d2d159f9b2
-                          (default) or 1.0.1 55555d3c2f5a5367d21079da528a9c2637ae2834.
+  --predecessor-ref HASH  Approved release freeze: 1.1.1 8c2d0a3880a3a14d4b11fa56eb3007fedb6a62ab
+                          (default), 1.1.0 cb11dbe7a115f790e36a2f05f49df8d2d159f9b2,
+                          or 1.0.1 55555d3c2f5a5367d21079da528a9c2637ae2834.
   --current-ref HASH      Full immutable current commit (defaults to resolved HEAD).
   --project-base NAME     Test-only deterministic base; must match koma-upgrade-<12 hex>.
   --evidence PATH         Copy machine-readable evidence to PATH.
@@ -970,9 +973,12 @@ upgrade_sqlite_copy() {
 
     UPGRADE_DATABASE_SHA="$(volume_file_hash "$UPGRADE_DB_VOLUME" "$DATABASE_FILE")"
     UPGRADE_STORAGE_SHA="$(volume_inventory_hash "$UPGRADE_STORAGE_VOLUME")"
-    # Without a new migration the upgrade may leave the database file as it was.
+    # An upgrade that adds migrations changes the database; one that adds
+    # none must leave every byte of it as it was.
     if [[ -n "$(new_migrations)" ]]; then
         test "$UPGRADE_DATABASE_SHA" != "$SOURCE_DATABASE_SHA"
+    else
+        test "$UPGRADE_DATABASE_SHA" = "$SOURCE_DATABASE_SHA"
     fi
     # The upgrade changes no file: the same files with the same bytes, moved to
     # the protected paths when the predecessor kept manga media public.

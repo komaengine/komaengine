@@ -49,7 +49,7 @@ return [
 
         // Community Edition supports local media only. Object storage needs a
         // complete URL, visibility, migration, and operations contract and is
-        // intentionally deferred to the future Pro module.
+        // deferred to a later release.
         'media' => [
             'driver' => env('MEDIA_DISK_DRIVER', 'local') === 'local'
                 ? 'local'

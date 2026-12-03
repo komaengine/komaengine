@@ -292,3 +292,46 @@ test('theme asset URLs keep immutable responses isolated by theme', function () 
     $this->get('/theme-assets/theme.css?theme=missing-theme')->assertNotFound();
     $this->get('/theme-assets/../assets-private/secret.txt?theme=sumi')->assertNotFound();
 });
+
+test('the hook catalog lists every hook core fires', function () {
+    $fired = [];
+    foreach ([base_path('app'), resource_path('views'), base_path('themes')] as $root) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+            if ($file->getExtension() !== 'php') {
+                continue;
+            }
+            preg_match_all(
+                "/(?:doAction|applyFilters|emitAction|@action|@filter)\(\s*'([a-z_.]+)'|const FILTER = '([a-z_.]+)'/",
+                (string) file_get_contents($file->getPathname()),
+                $matches,
+            );
+            $fired = [...$fired, ...array_filter($matches[1]), ...array_filter($matches[2])];
+        }
+    }
+    $fired = array_values(array_diff(array_unique($fired), ['hook.name']));
+    sort($fired);
+
+    $catalog = array_column(config('koma.hooks'), 'name');
+    sort($catalog);
+
+    expect($fired)->toHaveCount(25)
+        ->and($catalog)->toBe($fired);
+});
+
+test('the hooks screen says who uses each hook on this site', function () {
+    config()->set('koma.paths.plugins', base_path('tests/Fixtures/plugins'));
+    app(Settings::class)->set('enabled_plugins', ['admin-panel']);
+    app()->forgetInstance(PluginManager::class);
+    app(PluginManager::class)->boot();
+
+    $html = $this->actingAs($this->admin)->get(route('admin.plugins.hooks'))->assertOk()->getContent();
+    $usage = function (string $hook) use ($html): string {
+        preg_match('#<code class="font-mono font-semibold text-ink">'.preg_quote($hook, '#').'</code>.*?<span class="mt-1.5 block text-\[11.5px\] text-faint">([^<]*)</span>#s', $html, $match);
+
+        return $match[1] ?? '';
+    };
+
+    expect($usage('admin.menu'))->toBe('Used by Admin Panel Fixture.')
+        ->and($usage('comment.created'))->toBe('Used by KomaEngine.')
+        ->and($usage('chapter.access'))->toBe('Not used on this site.');
+});

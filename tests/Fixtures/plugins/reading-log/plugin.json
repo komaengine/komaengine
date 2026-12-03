@@ -1,0 +1,13 @@
+{
+    "name": "Reading Log Fixture",
+    "slug": "reading-log",
+    "version": "1.0.0",
+    "description": "Adds account sections in every shape a section may return, for the account section tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\ReadingLog\\ReadingLogPlugin",
+    "entry": "reading-log.php"
+}

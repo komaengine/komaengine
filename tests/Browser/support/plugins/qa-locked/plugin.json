@@ -1,0 +1,13 @@
+{
+    "name": "QA Locked Chapter",
+    "slug": "qa-locked",
+    "version": "1.0.0",
+    "description": "Browser QA fixture: locks the chapters in the qa_locked_chapters setting for signed-out readers.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.3.0"
+    },
+    "class": "KomaQa\\LockedChapter\\QaLockedChapterPlugin",
+    "entry": "qa-locked.php"
+}

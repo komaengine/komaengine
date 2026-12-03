@@ -51,6 +51,14 @@
                     @endunless
                 </li>
             @endforeach
+            @foreach ($warnings as $warning)
+                <li class="py-3" data-testid="health-warning">
+                    <div class="flex items-center justify-between gap-3">
+                        <span class="text-[13.5px] font-bold">{{ $warning }}</span>
+                        <span class="shrink-0 {{ $badPill }}">Warning</span>
+                    </div>
+                </li>
+            @endforeach
         </ul>
     </section>
 
@@ -224,6 +232,12 @@
                     @endif
                     This page cannot check signatures. <a href="{{ $docsUrl }}/SUPPLY_CHAIN.md#verify-a-release" target="_blank" rel="noopener noreferrer" class="font-bold text-[#8a2f25] underline">Verify a release</a> tells you how.
                 </dd>
+                @if ($testKeys)
+                    <dt class="text-muted">Signing keys</dt><dd class="font-bold text-[#8a2f25]" data-testid="health-test-keys">Test signing keys are trusted</dd>
+                @endif
+                @if ($testFeed)
+                    <dt class="text-muted">Update feed</dt><dd class="break-all font-bold text-[#8a2f25]" data-testid="health-test-feed">A test feed: {{ $testFeed }}</dd>
+                @endif
                 <dt class="text-muted">Update checks</dt>
                 <dd data-testid="health-update">
                     @if (! $update['allowed'])
@@ -236,6 +250,20 @@
                         Up to date, checked {{ $update['checked_at']->diffForHumans() }}
                     @else
                         On, not checked yet
+                    @endif
+                </dd>
+                <dt class="text-muted">One-click updates</dt>
+                <dd data-testid="health-self-update" data-mode="{{ $selfUpdate['mode'] }}">
+                    @php $failing = array_values(array_filter($selfUpdate['checks'], fn (array $check) => ! $check['ok'])); @endphp
+                    @if ($selfUpdate['mode'] === 'docker')
+                        Docker: update by pulling the new image
+                    @elseif (array_column($selfUpdate['checks'], 'key') === ['layout'])
+                        This site updates by hand
+                    @elseif ($failing === [])
+                        Ready: all {{ count($selfUpdate['checks']) }} checks pass
+                    @else
+                        <span class="font-bold text-[#8a2f25]">{{ count($failing) }} of {{ count($selfUpdate['checks']) }} checks fail</span> · <a href="{{ route('admin.updates') }}" class="font-bold text-[#8a2f25] underline">Updates</a>
+                        @include('livewire.admin.partials.update-check-list', ['checks' => $failing])
                     @endif
                 </dd>
             </dl>

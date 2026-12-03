@@ -154,7 +154,7 @@
                     <div class="flex justify-between gap-3"><dt class="text-muted">PHP memory_limit</dt><dd class="font-mono font-semibold">{{ $storage['php_memory'] }}</dd></div>
                 </dl>
                 <div class="mt-4 rounded-[10px] border border-dashed border-line bg-[#faf8f6] p-4 text-[12.5px] leading-5 text-faint">
-                    <span class="font-bold text-muted">Remote storage (S3 / R2 / CDN)</span> is a Pro feature. Community Edition serves media from the local disk.
+                    <span class="font-bold text-muted">Remote storage (S3 / R2 / CDN)</span> is not supported yet. Community Edition serves media from the local disk.
                 </div>
             </section>
         @endif

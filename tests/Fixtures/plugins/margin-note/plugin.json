@@ -1,0 +1,13 @@
+{
+    "name": "Margin Note Fixture",
+    "slug": "margin-note",
+    "version": "1.0.0",
+    "description": "Adds one plain account section, for the account section order tests.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.2.0"
+    },
+    "class": "Tests\\Fixtures\\Plugins\\MarginNote\\MarginNotePlugin",
+    "entry": "margin-note.php"
+}

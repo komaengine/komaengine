@@ -65,11 +65,12 @@
     <section class="section" style="margin-top:34px">
         <div class="section-head"><h2>Chapters</h2></div>
         @if ($chapters->isNotEmpty())
+            @php($badges = \App\Support\Koma::chapterBadges($chapters))
             <div class="chapter-list">
                 @foreach ($chapters as $chapter)
                     <a class="chapter-row" href="{{ route('reader', [$series, $chapter->displayNumber()]) }}">
                         <span class="num">{{ $chapter->displayNumber() }}</span>
-                        <span class="ct">{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
+                        <span class="ct">{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }} <x-chapter-badges :labels="$badges[$chapter->id] ?? []" /></span>
                         <span class="cmeta">@if ($chapter->language){{ $chapter->language }} · @endif{{ $chapter->pages_count }} pages · {{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
                     </a>
                 @endforeach
