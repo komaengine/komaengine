@@ -3,22 +3,24 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
-## 1.3.0
+## 1.3.1
 
-1.3.0 also carries every change prepared for 1.2.0, which was never
-published, so these notes cover everything new since 1.1.1. A site can now
-update itself from **Updates** with one click and roll back on its own if
-the update fails, and administrators can install plugins and themes from the
-signed KomaEngine directory or from a ZIP file. Both trust only documents
-signed with KomaEngine's offline Ed25519 release key. Plugins gain extension
-seams (chapter access, admin pages, settings, tables, public routes,
-commands, and account sections), shown by a bundled **Members-only
+1.3.1 is the first published 1.3 release. It carries every change prepared
+for 1.2.0, which was never published, and for 1.3.0, which was tagged but
+not released (below), so these notes cover everything new since 1.1.1. A
+site can now update itself from **Updates** with one click and roll back on
+its own if the update fails, and administrators can install plugins and
+themes from the signed KomaEngine directory or from a ZIP file. Both trust
+only documents signed with KomaEngine's offline Ed25519 release key. Plugins
+gain extension seams (chapter access, admin pages, settings, tables, public
+routes, commands, and account sections), shown by a bundled **Members-only
 chapters** plugin, and **Premium Chapters** is a free plugin in the
 directory. Readers get an account page and password reset by email.
 KomaEngine still contacts komaengine.com only after an administrator turns
 update checks on or acts on **Updates**, **Plugins**, or **Themes**, and
 sends nothing about the site. There is no new core migration. Security
-updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
+updates cover Laravel, Symfony, Guzzle, Livewire, Carbon, and other
+dependencies, and the image's PHP, MariaDB, and Adminer.
 
 ### Added
 
@@ -157,7 +159,7 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
   dashboard's update notice offers Update now when the site can install the
   release. Docker installs see the commands to pull or rebuild the image.
   `KOMA_SELF_UPDATE=false` turns one-click updates off. One-click updates
-  start with 1.3: updating from 1.1.x to 1.3.0 is manual.
+  start with 1.3: updating from 1.1.x to 1.3.1 is manual.
 - **Premium Chapters** joins Community as a free, MIT, first-party plugin in
   the directory: one-time chapter unlocks, one site-wide subscription, and
   early access, paid through the operator's own Stripe account (KomaEngine
@@ -168,7 +170,7 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
   Stripe library's telemetry is off. See `docs/premium-chapters.md`.
 - Automatic patch updates, off by default. Turned on under **Updates**
   (offered while update checks are on and the site can update itself), they
-  install a newer patch release of the installed version (1.3.0 → 1.3.1,
+  install a newer patch release of the installed version (1.3.1 → 1.3.2,
   never 1.4.0 or 2.0.0) at 03:00 in the site's time zone, through the same
   checks and rollback as an update started on the page, from the manifest the daily check
   verified: no extra request. Each version is tried once; one that does not
@@ -344,7 +346,7 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
 
 ### Security
 
-- `laravel/framework` is updated from 12.69.0 to 12.75.0 for three
+- `laravel/framework` is updated from 12.69.0 to 12.77.0 for nine
   advisories published after 1.1.1, and the release check's dependency
   audit refuses the earlier versions:
   - CVE-2026-128083 (GHSA-63hm-g96r-2m2q, low, November 13, 2026): task
@@ -354,7 +356,16 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
   - CVE-2026-142612 (GHSA-8h64-cpq2-9h2g, high, December 3, 2026): a denial
     of service through a crafted JSON request body, fixed in 12.74.0;
   - CVE-2026-142611 (GHSA-cq3g-fj94-c8p3, medium, December 3, 2026): a
-    validation bypass with an empty array key, fixed in 12.73.0.
+    validation bypass with an empty array key, fixed in 12.73.0;
+  - six medium advisories of December 9, 2026: generated URLs and password
+    reset links that a trusted proxy's `X-Forwarded-Prefix` can point at
+    another host (GHSA-mgcq-m6gm-6rf9, GHSA-584h-q53v-xhgf) or use to inject
+    HTML into Vite asset tags (GHSA-ghf7-h74p-xxrm), operator injection in the
+    two-argument `whereRelation()`, `wherePivot()`, and `whereNot()`
+    (GHSA-4829-mfp9-g3rr, fixed in 12.77.0), memory exhaustion when validation
+    messages format wildcard array keys (GHSA-95r9-r7qm-3h5q), and an
+    open-redirect bypass in `RedirectResponse::enforceSameOrigin()` through a
+    backslash URL (GHSA-fm9p-5jp3-v552). The others are fixed in 12.76.0.
 
   Only `laravel/framework` moves for these, and `composer.json` is
   unchanged.
@@ -374,6 +385,50 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
   `symfony/http-foundation` and `symfony/mime` move to 7.4.24 because the
   fixed versions require them. No other package changes, and `composer.json`
   is unchanged.
+- `guzzlehttp/guzzle` is updated from 7.15.3 to 7.18.0 for five advisories
+  the dependency audit began reporting on December 10, 2026: a malformed
+  proxy URL that silently bypasses the proxy (GHSA-q8h8-pjjq-cq2h, medium),
+  a malformed bracketed host that bypasses host checks
+  (GHSA-hpvq-6rrx-pc47, medium), proxy credentials sent to tunneled origins
+  (GHSA-fhrc-5gm6-wm85, low), URI fragments sent in request targets
+  (GHSA-gqx6-m769-3x35, low), and response header lines read as separate
+  headers (GHSA-q8xj-qg45-4pvq, low). `guzzlehttp/promises` 2.6.2 and
+  `guzzlehttp/psr7` 2.13.7 move with it.
+- `nesbot/carbon` is updated from 3.10.2 to 3.15.2 for two medium
+  advisories published on December 10, 2026: `isoFormat()` and
+  `translatedFormat()` take quadratic time in the length of the format
+  string (CVE-2026-141398, GHSA-2v85-79j8-g549), and
+  `CarbonInterval::fromString()` in the number of parts (CVE-2026-140253,
+  GHSA-5m4p-gmwq-gpww). Carbon's new dependency `symfony/polyfill-time`
+  1.42.0 comes with it.
+
+  These three updates, Laravel's six December 9 advisories, and Guzzle's
+  stopped the 1.3.0 release, whose dependency audit refused the earlier
+  versions before anything was built. No other package changes, and
+  `composer.json` is unchanged.
+- Five more production packages, with four dependencies they require, are
+  updated for advisories their maintainers published from November 17 to
+  25, 2026, which the release check's dependency audit lists late or not
+  yet:
+  - `egulias/email-validator` 4.0.4 to 4.0.5 (GHSA-9h5m-6mj8-8r36, high):
+    email validation accepted bytes after a domain literal, including a
+    line break that could reach SMTP commands; with `doctrine/lexer` 3.0.3
+    and `symfony/polyfill-intl-idn` 1.43.0, which it requires;
+  - `laravel/serializable-closure` 2.0.4 to 2.2.0 (GHSA-m597-c24f-qfh7,
+    high): an insecure deserialization path when `APP_KEY` is empty or
+    leaked;
+  - `livewire/livewire` 4.4.8 to 4.4.12 (GHSA-vw9g-2c4c-g767, medium):
+    changing the Host header could bypass Livewire's persistent middleware;
+  - `vlucas/phpdotenv` 5.6.2 to 5.8.1 (GHSA-9wq6-fmxc-f5rf, medium;
+    GHSA-cj75-hrg2-rf88, GHSA-3jfq-76j9-qmgg, GHSA-v37r-475v-c294, low):
+    crafted `.env` values could crash PHP or use excessive CPU time; with
+    `graham-campbell/result-type` 1.2.0 and `phpoption/phpoption` 1.10.0,
+    which it requires;
+  - `league/commonmark` 2.10.2 to 2.10.11 (GHSA-jj45-w5cj-2hc8,
+    GHSA-8q9g-2c37-97xp, medium; GHSA-h4px-59g8-q37c, low): inefficient
+    regular expressions and attribute parsing allowed denial of service.
+
+  `composer.json` is unchanged.
 - The container image runs PHP 8.4.28 (8.4.27 before), released November 19,
   2026 with fixes that include PHP-FPM request smuggling through an unread
   request body (GHSA-qc49-hpvq-g2w6) and two flaws that can lead to remote
@@ -385,7 +440,7 @@ updates cover Laravel, Symfony, and the image's PHP, MariaDB, and Adminer.
   security release, and the optional Adminer database tool (the `tools`
   profile) is 6.3.1 (6.1.0 before), which fixes SQL and HTML injection
   flaws. Existing databases need no upgrade step within 11.8.
-- The image is built with Node 22.23.5 and Composer 2.11.3, both security
+- The image is built with Node 22.24.0 and Composer 2.11.3, both security
   releases. Composer 2.11.3 fixes GHSA-374h-4mh9-7rpm, code execution when
   Composer runs in a directory an attacker prepared. Neither tool is in the
   ZIP or the image.
@@ -421,7 +476,7 @@ For operators:
   [Update and rollback](docs/install/shared-hosting.md#update-and-rollback)
   for the release ZIP, or a new image for Docker
   ([Safe update outline](docs/install/docker.md#safe-update-outline)).
-  One-click updates start once a site runs 1.3.0.
+  One-click updates start once a site runs 1.3.1.
 - There is no new core migration: the update's one `php artisan migrate
   --force` (the `migrate` service in Docker) has nothing to run for core.
   The Members-only plugin is in the package and stays off after the upgrade.
@@ -454,10 +509,10 @@ For operators:
   signs that account out on its other devices.
 - A Docker env file copied from the 1.1.1 `.env.docker.example` sets
   `KOMA_RELEASE_VERSION=1.1.1`, and the image build stops because it no
-  longer matches `VERSION`. Set it to `1.3.0` or delete the line. A
+  longer matches `VERSION`. Set it to `1.3.1` or delete the line. A
   `KOMA_APP_IMAGE` that names `1.1.1` keeps running 1.1.1 until it names
-  `1.3.0`, and a plugin or theme image built `FROM` the 1.1.1 image needs
-  rebuilding from `1.3.0`.
+  `1.3.1`, and a plugin or theme image built `FROM` the 1.1.1 image needs
+  rebuilding from `1.3.1`.
 
 For plugin authors:
 
@@ -487,6 +542,13 @@ For plugin authors:
   **Changed**: one that breaks them no longer loads. To list a plugin or
   theme in the directory, see
   [Packages, installs, updates, and deletes](docs/plugin-development.md#packages-installs-updates-and-deletes).
+
+## 1.3.0 — tagged, not released
+
+Tagged on December 10, 2026, but not published: the release workflow stopped
+before building anything when newly published advisories for `nesbot/carbon`
+failed its dependency audit. Use `1.3.1`, which contains everything 1.3.0
+would have, with the dependency updates listed under its Security notes.
 
 ## 1.1.1
 

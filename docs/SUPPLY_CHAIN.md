@@ -11,10 +11,10 @@ a download and how the release is produced.
 
 You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 3.0 or newer. Every release is signed by the release workflow running for its
-own tag, so for version `1.3.0`:
+own tag, so for version `1.3.1`:
 
 ```bash
-IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.3.0
+IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.3.1
 ISSUER=https://token.actions.githubusercontent.com
 ```
 
@@ -23,7 +23,7 @@ the release notes when you can, so that what you verify is exactly what you
 pull:
 
 ```bash
-cosign verify ghcr.io/komaengine/komaengine:1.3.0 \
+cosign verify ghcr.io/komaengine/komaengine:1.3.1 \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
 ```
 
@@ -117,7 +117,7 @@ GitHub's OIDC token.
 
 | Purpose | Version |
 |---|---|
-| Front-end build | Node 22.23.5, Debian Bookworm slim |
+| Front-end build | Node 22.24.0, Debian Bookworm slim |
 | Runtime | PHP 8.4.28 FPM, Debian Bookworm |
 | PHP compatibility tests | PHP 8.3.37, 8.4.28, and 8.5.13 CLI |
 | PHP dependency build | Composer 2.11.3 |

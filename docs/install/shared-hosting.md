@@ -351,7 +351,7 @@ checks that pass open under it, and **Health** shows the same.
 script). When every condition holds and a newer verified release is known,
 an administrator can click **Update to** that version
 ([one-click updates](#one-click-updates)); otherwise update by hand as above.
-One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.0 is a
+One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.1 is a
 manual update. The conditions are:
 
 - The site runs the official release ZIP (`KOMA_RUNTIME=standard`), and no
