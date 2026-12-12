@@ -351,7 +351,7 @@ checks that pass open under it, and **Health** shows the same.
 script). When every condition holds and a newer verified release is known,
 an administrator can click **Update to** that version
 ([one-click updates](#one-click-updates)); otherwise update by hand as above.
-One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.1 is a
+One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.2 is a
 manual update. The conditions are:
 
 - The site runs the official release ZIP (`KOMA_RUNTIME=standard`), and no
@@ -398,9 +398,12 @@ On **Updates**, click **Check now**, then **Update to** the new version, and
 confirm. Only
 an administrator can, and only while every condition above holds. Make a
 backup first (`koma:site-backup:create`, kept off the server): the copy the
-update keeps is not one. The page then follows the update to the end, and
-stays usable for you during maintenance (your browser gets the maintenance
-bypass cookie when you click). You can cancel until the switch starts. When
+update keeps is not one. The page then follows the update to the end with a
+progress bar, and stays usable for you during maintenance (your browser gets
+the maintenance bypass cookie when you click). If the site does not answer
+for a moment while it switches versions, the page says so and keeps checking;
+when an update to a new version ends, it loads again by itself on that
+version. You can cancel until the switch starts. When
 the update ends, a notice at the top of **Updates** says how, with the reason
 if it rolled back, until you dismiss it. **Update history** lists the last
 ten, each with its steps.

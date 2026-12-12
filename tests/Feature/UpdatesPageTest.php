@@ -5,7 +5,9 @@ use App\Engine\Settings\Settings;
 use App\Engine\Updates\CliFacts;
 use App\Engine\Updates\CoreUpdateEligibility;
 use App\Engine\Updates\CoreUpdateFeed;
+use App\Engine\Updates\CoreUpdater;
 use App\Engine\Updates\UpdateCheck;
+use App\Engine\Updates\UpdateProgress;
 use App\Engine\Updates\UpdateState;
 use App\Livewire\Admin\Dashboard;
 use App\Livewire\Admin\Updates;
@@ -233,12 +235,18 @@ test('Docker installs see the pull and rebuild commands and no update button', f
         ->assertSee('docker compose --env-file ../koma.docker.env up -d --build --wait');
 });
 
-test('the progress panel says where an update under way is, in plain words', function (string $phase, array $steps, array $more, array $see) {
+test('the progress panel says where an update under way is, in plain words and a progress bar', function (string $phase, array $steps, array $more, array $see, int $percent) {
     pageState($phase, $steps, $more);
+    $rollingBack = in_array($phase, ['rolling_back', 'rolled_back'], true);
     $page = Livewire::actingAs($this->admin)->test(Updates::class)
         ->assertSeeHtml('data-testid="update-progress" data-phase="'.$phase.'"')
         ->assertSeeHtml('wire:poll.3s')
-        ->assertSee('Show steps')
+        ->assertSeeHtml('data-testid="update-progress-bar" data-rolling-back="'.($rollingBack ? 'true' : 'false').'"')
+        ->assertSeeHtml('role="progressbar"')
+        ->assertSeeHtml('aria-valuenow="'.$percent.'"')
+        ->assertSeeHtml('style="width: '.max(2, $percent).'%"')
+        ->assertDontSee('Show steps')
+        ->assertDontSeeHtml('data-testid="update-progress-steps"')
         ->assertDontSeeHtml('data-testid="update-status"')
         ->assertDontSeeHtml('data-testid="update-outcome"');
 
@@ -248,17 +256,67 @@ test('the progress panel says where an update under way is, in plain words', fun
 
     in_array($phase, ['requested', 'staged'], true) ? $page->assertSee('Cancel the update') : $page->assertDontSee('Cancel the update');
 })->with([
-    'requested' => ['requested', ['requested'], [], ['Update to 1.3.1 requested', 'The scheduler starts it within a minute.', 'Last step:', 'Update requested']],
-    'staging' => ['staging', ['requested', 'staging', 'checked', 'downloaded'], [], ['Getting 1.3.1 ready', 'The site keeps running.', 'Downloaded the release and checked its signed fingerprint']],
-    'staged' => ['staged', ['requested', 'staging', 'verified', 'planned', 'staged'], [], ['1.3.1 is ready', 'You can still cancel.', 'Checked every file of the new version', 'Ready to switch']],
-    'switching' => ['switching', ['staged', 'switching', 'checked_again', 'queue_restart', 'maintenance_on', 'snapshot'], [], ['Switching to 1.3.1', 'The site is in maintenance; you can still see it.', 'Put the site into maintenance', 'Copying the database']],
-    'switched' => ['switching', ['switching', 'renaming_site', 'renaming_new', 'switched'], [], ['Finishing the update to 1.3.1', 'The new version is in place']],
-    'finishing' => ['finishing', ['switched', 'finishing', 'clearing_caches', 'linking_storage', 'migrating'], [], ['Finishing the update to 1.3.1', 'Maintenance ends when it passes.', 'Updating the database']],
-    'resumed' => ['finishing', ['finishing', 'migrating', 'resumed', 'migrating'], [], ['Finishing the update to 1.3.1', 'Updating the database']],
-    'rolling back' => ['rolling_back', ['migrating', 'rolling_back', 'restoring_database'], ['error' => 'The new migration broke.'], ['Rolling back to 1.3.0', '1.3.1 did not pass its checks', 'The new migration broke.', 'Putting the database copy back']],
-    'rollback stopped' => ['rolling_back', ['rolling_back', 'returning_storage', 'rollback_stopped'], ['error' => 'Rolling back then stopped.'], ['Rolling back stopped', 'Finish or undo an update by hand', 'Rolling back stopped; the site stays in maintenance']],
-    'rolled back, not reported' => ['rolled_back', ['renaming_previous', 'rolled_back'], ['reported' => false, 'error' => 'The new migration broke.'], ['Back on 1.3.0', 'it checks the site and ends maintenance', 'The previous version is back']],
+    'requested' => ['requested', ['requested'], [], ['Update to 1.3.1 requested', 'The scheduler starts it within a minute.', 'Last step:', 'Update requested'], 0],
+    'staging' => ['staging', ['requested', 'staging', 'checked', 'downloaded'], [], ['Getting 1.3.1 ready', 'The site keeps running.', 'Downloaded the release and checked its signed fingerprint'], 10],
+    'staged' => ['staged', ['requested', 'staging', 'verified', 'planned', 'staged'], [], ['1.3.1 is ready', 'You can still cancel.', 'Ready to switch'], 27],
+    'switching' => ['switching', ['staged', 'switching', 'checked_again', 'queue_restart', 'maintenance_on', 'snapshot'], [], ['Switching to 1.3.1', 'The site is in maintenance; you can still see it.', 'Copying the database'], 43],
+    'switched' => ['switching', ['switching', 'renaming_site', 'renaming_new', 'switched'], [], ['Finishing the update to 1.3.1', 'The new version is in place'], 77],
+    'finishing' => ['finishing', ['switched', 'finishing', 'clearing_caches', 'linking_storage', 'migrating'], [], ['Finishing the update to 1.3.1', 'Maintenance ends when it passes.', 'Updating the database'], 90],
+    'resumed' => ['finishing', ['finishing', 'migrating', 'resumed', 'migrating'], [], ['Finishing the update to 1.3.1', 'Updating the database'], 90],
+    'rolling back' => ['rolling_back', ['migrating', 'rolling_back', 'restoring_database'], ['error' => 'The new migration broke.'], ['Rolling back to 1.3.0', '1.3.1 did not pass its checks', 'The new migration broke.', 'Putting the database copy back'], 13],
+    'rollback stopped' => ['rolling_back', ['rolling_back', 'returning_storage', 'rollback_stopped'], ['error' => 'Rolling back then stopped.'], ['Rolling back stopped', 'Finish or undo an update by hand', 'Rolling back stopped; the site stays in maintenance'], 38],
+    'rolled back, not reported' => ['rolled_back', ['renaming_previous', 'rolled_back'], ['reported' => false, 'error' => 'The new migration broke.'], ['Back on 1.3.0', 'it checks the site and ends maintenance', 'The previous version is back'], 88],
 ]);
+
+test('the progress bar follows every step the updater journals, in its order', function () {
+    $named = array_keys((new ReflectionClassConstant(UpdateProgress::class, 'STEPS'))->getValue());
+    $forward = [...(new ReflectionClassConstant(UpdateProgress::class, 'STAGE_STEPS'))->getValue(),
+        ...CoreUpdater::SWITCH_STEPS, ...CoreUpdater::FINISH_STEPS, 'done'];
+    $back = [...CoreUpdater::ROLLBACK_STEPS, 'reported'];
+    // Not on either path: notes on a run, and the ends that leave the panel.
+    $elsewhere = ['resumed', 'cancelled', 'failed', 'rolled_back_by_guard', 'rollback_stopped'];
+
+    expect(array_values(array_diff($named, $forward, $back, $elsewhere)))->toBe([])
+        ->and(array_values(array_diff([...$forward, ...$back], $named)))->toBe([]);
+
+    $percent = fn (array $steps, string $phase = 'switching') => UpdateProgress::progress(['phase' => $phase,
+        'journal' => array_map(fn (string $step) => ['step' => $step], $steps)])['percent'];
+
+    expect($percent([]))->toBe(0)
+        ->and($percent(['requested', 'staging', 'staged', 'switching']))->toBe(30)
+        // A resumed run goes back over a step; the bar does not go back with it.
+        ->and($percent(['switching', 'carried', 'resumed', 'carrying']))->toBe(53)
+        ->and($percent([...$forward], 'finishing'))->toBe(100)
+        ->and($percent(['switched', 'rolling_back', 'renaming_previous', 'rolled_back_by_guard'], 'rolled_back'))->toBe(88)
+        ->and($percent([...$back], 'rolled_back'))->toBe(100);
+});
+
+test('the page rides out unanswered checks during an update and reloads once it ends on a new version', function () {
+    // Under way: unanswered checks are said on the page, and it does not reload for the version yet.
+    pageState('switching', ['switching', 'maintenance_on']);
+
+    Livewire::actingAs($this->admin)->test(Updates::class)
+        ->assertDontSeeHtml('data-testid="page-version"')
+        ->assertSeeHtml('$wire.$interceptRequest(')
+        ->assertSeeHtml('response.status !== 503 && ++this.missed >= 10')
+        ->assertSeeHtml('data-testid="update-progress-unanswered"')
+        ->assertSee('The site did not answer the last check, which can happen while it switches versions. This page keeps checking.');
+
+    // Ended: the marker with the version the page now runs appears, and reloads a page loaded with another.
+    pageState('done', ['checking', 'done']);
+
+    Livewire::actingAs($this->admin)->test(Updates::class)
+        ->assertSeeHtml('wire:key="koma-version-1.3.0" data-testid="page-version" data-version="1.3.0"')
+        ->assertSeeHtml('document.documentElement.dataset.komaVersion !== $el.dataset.version')
+        ->assertSeeHtml('sessionStorage.getItem(\'koma-reloaded-for\') !== $el.dataset.version')
+        ->assertDontSeeHtml('$wire.$interceptRequest(');
+
+    // The admin layout stamps the version the page was loaded with, so a fresh page does not reload.
+    $this->actingAs($this->admin)->get(route('admin.updates'))
+        ->assertOk()
+        ->assertSee('data-koma-version="1.3.0"', false)
+        ->assertSee('data-version="1.3.0"', false);
+});
 
 test('a finished update stays at the top with its reason and steps until dismissed', function (string $phase, array $steps, array $more, string $role, array $see) {
     pageState($phase, $steps, $more);

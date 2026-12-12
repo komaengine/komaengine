@@ -58,6 +58,32 @@ final class UpdateProgress
         'rollback_stopped' => 'Rolling back stopped; the site stays in maintenance',
     ];
 
+    /** Staging's steps in the order it journals them; the switch and the finish follow. */
+    private const STAGE_STEPS = ['requested', 'staging', 'checked', 'downloaded', 'extracting', 'extracted', 'verified', 'planned', 'staged'];
+
+    /**
+     * How far an update under way is, for the progress bar: the furthest
+     * step it has reached along its path, as a percentage. A rollback has a
+     * path of its own and starts again from zero.
+     *
+     * @param  array<string, mixed>  $state
+     * @return array{percent: int, rolling_back: bool}
+     */
+    public static function progress(array $state): array
+    {
+        $back = in_array($state['phase'] ?? null, ['rolling_back', 'rolled_back'], true);
+        $path = $back
+            ? [...CoreUpdater::ROLLBACK_STEPS, 'reported']
+            : [...self::STAGE_STEPS, ...CoreUpdater::SWITCH_STEPS, ...CoreUpdater::FINISH_STEPS, 'done'];
+        $reached = collect($state['journal'] ?? [])
+            ->map(fn ($entry) => ($entry['step'] ?? null) === 'rolled_back_by_guard' ? 'rolled_back' : ($entry['step'] ?? null))
+            ->map(fn ($step) => array_search($step, $path, true))
+            ->reject(fn ($position) => $position === false)
+            ->max();
+
+        return ['percent' => $reached === null ? 0 : (int) round($reached / (count($path) - 1) * 100), 'rolling_back' => $back];
+    }
+
     /** The sentence for one journal step. */
     public static function step(string $step): string
     {

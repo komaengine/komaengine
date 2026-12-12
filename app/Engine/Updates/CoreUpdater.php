@@ -69,13 +69,15 @@ class CoreUpdater
     /** The run that would try a stopped step a third time gives up instead. */
     private const GIVE_UP_AT = 3;
 
-    private const SWITCH_STEPS = ['switching', 'checked_again', 'queue_restart', 'maintenance_on', 'snapshot', 'snapshot_taken',
+    // The order the switch, the finish, and a rollback journal their steps;
+    // the Updates page's progress bar follows it too (UpdateProgress).
+    public const SWITCH_STEPS = ['switching', 'checked_again', 'queue_restart', 'maintenance_on', 'snapshot', 'snapshot_taken',
         'carrying', 'carried', 'moving_storage', 'storage_moved', 'moving_database', 'database_moved', 'renaming_site',
         'renaming_new', 'switched'];
 
-    private const FINISH_STEPS = ['finishing', 'clearing_caches', 'linking_storage', 'migrating', 'protecting_media', 'checking'];
+    public const FINISH_STEPS = ['finishing', 'clearing_caches', 'linking_storage', 'migrating', 'protecting_media', 'checking'];
 
-    private const ROLLBACK_STEPS = ['rolling_back', 'restoring_database', 'database_restored', 'returning_storage',
+    public const ROLLBACK_STEPS = ['rolling_back', 'restoring_database', 'database_restored', 'returning_storage',
         'returning_database', 'renaming_failed', 'renaming_previous', 'rolled_back'];
 
     private ?string $root = null;

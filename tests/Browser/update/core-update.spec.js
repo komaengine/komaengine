@@ -23,6 +23,15 @@ test(`Updating to ${to} is followed on the page until it is ${expectation}`, asy
     // The admin layout scrolls inside its own area, so a full-page capture
     // stops at the window; the page's own root shows it whole for review.
     const whole = page.locator('[wire\\:name="admin.updates"]');
+    // Livewire's error window must never open over the page during an update.
+    let errorWindowSeen = false;
+    const errorWindowWatch = setInterval(async () => {
+        if (!errorWindowSeen && await page.locator('#livewire-error').count().catch(() => 0)) {
+            errorWindowSeen = true;
+            await page.screenshot({ path: testInfo.outputPath(`${expectation}-livewire-error.png`) }).catch(() => {});
+        }
+    }, 500);
+    page.on('close', () => clearInterval(errorWindowWatch));
 
     await login(page);
     await page.goto('/admin/updates');
@@ -56,12 +65,33 @@ test(`Updating to ${to} is followed on the page until it is ${expectation}`, asy
     await expect(progress).toBeVisible();
     await expect(progress).toBeInViewport();
     await expect(page.getByTestId('update-progress-title')).toBeFocused();
+    await page.evaluate(() => { window.komaLoadedBeforeUpdate = true; });
+
+    // A progress bar, not a list of steps.
+    const bar = progress.getByRole('progressbar');
+    await expect(bar).toBeVisible();
+    await expect(bar).toHaveAttribute('aria-valuenow', /^\d+$/);
+    await expect(progress.locator('details, summary')).toHaveCount(0);
+
+    // A check the site does not answer, as can happen while it switches folders, is said on
+    // the page instead of in Livewire's error window, and the page keeps checking.
+    const livewireUpdate = /\/livewire-[0-9a-f]+\/update/;
+    const failuresBefore = runtimeFailures.length;
+    await page.route(livewireUpdate, (route) => route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not Found</h1>' }));
+    await expect(page.getByTestId('update-progress-unanswered')).toBeVisible({ timeout: 15_000 });
+    await progress.screenshot({ path: testInfo.outputPath(`${expectation}-3a-unanswered.png`), animations: 'disabled' });
+    await page.unroute(livewireUpdate);
+    await expect(page.getByTestId('update-progress-unanswered')).toBeHidden({ timeout: 15_000 });
+    expect(errorWindowSeen).toBe(false);
+    // The browser logs each refused check as a console error; those were made on purpose.
+    runtimeFailures.push(...runtimeFailures.splice(failuresBefore).filter((failure) => !/status of 404/.test(failure)));
 
     // Through maintenance this browser keeps its view (the bypass cookie):
     // a refused poll would be a 503 among the runtime failures.
     await expect(progress.or(outcome)).toHaveAttribute('data-phase', /switching|finishing|rolling_back|rolled_back|done/, { timeout: 180_000 });
     if (await progress.isVisible()) {
         await progress.screenshot({ path: testInfo.outputPath(`${expectation}-3-in-progress.png`), animations: 'disabled' });
+        expect(Number(await bar.getAttribute('aria-valuenow'))).toBeGreaterThan(0);
     }
 
     if (expectation === 'done') {
@@ -79,6 +109,16 @@ test(`Updating to ${to} is followed on the page until it is ${expectation}`, asy
         await expect(page.getByTestId('update-history-entry').first()).toContainText('Rolled back');
     }
     await expect(progress).toHaveCount(0);
+    expect(errorWindowSeen).toBe(false);
+    // A new version loads the page again by itself; a rollback leaves the version, and the page, as they were.
+    const reloaded = () => page.evaluate(() => window.komaLoadedBeforeUpdate !== true).catch(() => false);
+    if (expectation === 'done') {
+        await expect.poll(reloaded, { timeout: 15_000 }).toBe(true);
+        await expect(page.locator('html')).toHaveAttribute('data-koma-version', to);
+    } else {
+        await page.waitForTimeout(3_000);
+        expect(await reloaded()).toBe(false);
+    }
     // The finish also cleared cron's report: the page waits for cron's next
     // run instead of listing problems, and refreshes until it has reported.
     await expect(page.getByTestId('update-waiting-cron')).toHaveCount(0, { timeout: 90_000 });

@@ -23,6 +23,19 @@
     $linkButton = 'font-bold text-koma underline hover:text-koma-hover';
 @endphp
 <div class="max-w-4xl">
+    {{-- When an update that changed the version under this page has ended, load the page again from
+         the new version, with its own scripts, styles, and state. Not while it is under way: the new
+         version may not have updated the database yet. The admin layout stamps the version the page
+         was loaded with; a page from before the stamp existed has none, so it reloads too. Once per
+         version at most, so a page that somehow still differs cannot reload over and over. Alpine
+         runs x-init as a statement only when its "if (…)" closes on the first line. --}}
+    @unless ($underWay)
+        <span hidden wire:key="koma-version-{{ $update['current'] }}" data-testid="page-version" data-version="{{ $update['current'] }}"
+            x-data x-init="if (document.documentElement.dataset.komaVersion !== $el.dataset.version && sessionStorage.getItem('koma-reloaded-for') !== $el.dataset.version) {
+                sessionStorage.setItem('koma-reloaded-for', $el.dataset.version);
+                window.location.reload();
+            }"></span>
+    @endunless
     @if ($testKeys || $testFeed)
         <p class="mb-4 rounded-xl border border-koma/30 bg-koma-soft px-4 py-3 text-[13px] font-bold leading-6 text-[#8a2f25]" role="alert" data-testid="updates-test-mode">
             Test mode:
@@ -103,9 +116,28 @@
             $summary = \App\Engine\Updates\UpdateProgress::summary($current);
             $lastStep = collect($current['journal'] ?? [])->reject(fn ($entry) => ($entry['step'] ?? null) === 'resumed')->last();
             $stopped = ($current['phase'] ?? null) === 'rolling_back' && ($lastStep['step'] ?? null) === 'rollback_stopped';
+            $progress = \App\Engine\Updates\UpdateProgress::progress($current);
+            $lastStepText = $lastStep ? \App\Engine\Updates\UpdateProgress::step((string) ($lastStep['step'] ?? '')) : null;
         @endphp
-        {{-- Brought into view when Update now starts it, and followed every few seconds. --}}
-        <section wire:poll.3s x-data x-init="$nextTick(() => { $el.scrollIntoView({ block: 'start' }); $refs.progressTitle.focus({ preventScroll: true }) })"
+        {{-- Brought into view when Update now starts it, and followed every few seconds. While the
+             site switches versions a check can go unanswered (maintenance, folders being renamed);
+             that is said here instead of in Livewire's error window, and the page keeps checking.
+             Ten unanswered checks in a row (about 30 seconds) that are not maintenance load the page again. --}}
+        <section wire:poll.3s
+            x-data="{ unanswered: false, missed: 0, stopWatching: null,
+                init() {
+                    this.$nextTick(() => { this.$el.scrollIntoView({ block: 'start' }); this.$refs.progressTitle.focus({ preventScroll: true }) });
+                    this.stopWatching = this.$wire.$interceptRequest(({ onError, onFailure, onSuccess }) => {
+                        onError(({ response, preventDefault }) => {
+                            preventDefault();
+                            this.unanswered = true;
+                            if (response.status !== 503 && ++this.missed >= 10) window.location.reload();
+                        });
+                        onFailure(() => { this.unanswered = true });
+                        onSuccess(() => { this.unanswered = false; this.missed = 0 });
+                    });
+                },
+                destroy() { this.stopWatching?.() } }"
             class="mt-4 scroll-mt-4 rounded-2xl border border-line bg-white p-5 sm:p-6"
             aria-labelledby="update-progress-title" data-testid="update-progress" data-phase="{{ $current['phase'] ?? '' }}">
             <div aria-live="polite">
@@ -113,20 +145,28 @@
                 @if ($summary['detail'] !== '')
                     <p class="mt-1.5 max-w-2xl text-[13.5px] leading-6 text-muted" data-testid="update-progress-detail">{{ $summary['detail'] }}</p>
                 @endif
+                <div class="mt-4" data-testid="update-progress-bar" data-rolling-back="{{ $progress['rolling_back'] ? 'true' : 'false' }}">
+                    <div role="progressbar" aria-labelledby="update-progress-title" aria-valuemin="0" aria-valuemax="100"
+                        aria-valuenow="{{ $progress['percent'] }}" aria-valuetext="{{ $progress['percent'] }}%{{ $lastStepText ? ', '.$lastStepText : '' }}"
+                        class="h-2.5 overflow-hidden rounded-full bg-line-soft">
+                        <div @class(['h-full rounded-full transition-[width] duration-700 ease-out', 'bg-koma' => ! $progress['rolling_back'], 'bg-[#8a2f25]' => $progress['rolling_back']])
+                            style="width: {{ max(2, $progress['percent']) }}%"></div>
+                    </div>
+                    <p class="mt-1 text-right font-mono text-[12px] text-muted" aria-hidden="true">{{ $progress['percent'] }}%</p>
+                </div>
                 @if ($lastStep)
-                    <p class="mt-2 text-[13px] leading-5" data-testid="update-current-step"><span class="font-bold">Last step:</span> {{ \App\Engine\Updates\UpdateProgress::step((string) ($lastStep['step'] ?? '')) }}</p>
+                    <p class="mt-1 text-[13px] leading-5" data-testid="update-current-step"><span class="font-bold">Last step:</span> {{ $lastStepText }}</p>
                 @endif
             </div>
+            <p x-show="unanswered" x-cloak class="mt-3 text-[13px] leading-5 text-muted" role="status" data-testid="update-progress-unanswered">
+                The site did not answer the last check, which can happen while it switches versions. This page keeps checking.
+            </p>
             @if (! empty($current['error']))
                 <p class="mt-3 rounded-xl border border-koma/30 bg-koma-soft px-4 py-3 text-[13px] font-semibold text-[#6d3329]" @if ($stopped) role="alert" @endif data-testid="update-progress-error">{{ $current['error'] }}</p>
             @endif
             @if ($stopped)
                 <p class="mt-3 text-[13px] leading-6"><a href="{{ $recoveryGuideUrl }}" target="_blank" rel="noopener noreferrer" class="{{ $link }}">Finish or undo an update by hand</a></p>
             @endif
-            <details class="mt-3 text-[13px] leading-5" data-testid="update-progress-steps">
-                <summary class="cursor-pointer font-bold text-[#4b4641]">Show steps</summary>
-                @include('livewire.admin.partials.update-steps', ['state' => $current])
-            </details>
             @if ($isAdministrator && in_array($current['phase'] ?? null, ['requested', 'staged'], true))
                 <button type="button" wire:click="cancelUpdate" wire:loading.attr="disabled"
                     class="mt-4 rounded-[9px] border border-line bg-white px-4 py-2 text-[12.5px] font-bold hover:border-koma">Cancel the update</button>

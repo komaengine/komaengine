@@ -3,11 +3,42 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.3.2
+
+Fixes the **Updates** page during a one-click update, reported after a site
+was updated to 1.3.1: the page shows a progress bar instead of a list of
+steps, rides out the moments when the site does not answer while it switches
+versions, and loads again by itself on the new version when the update ends.
+There is no new migration and no new setting.
+
+### Fixed
+
+- While an update runs, **Updates** shows a progress bar that follows the
+  updater's steps, in a darker red while it rolls back, in place of **Show
+  steps**. "Last step" stays, and a finished update's notice and **Update
+  history** keep their steps.
+- A check that goes unanswered during an update, for example while the web
+  server briefly has no site folder during the switch, no longer opens an
+  error window with a 404 over the page. The page says the site did not
+  answer and keeps checking; after about 30 seconds of failed checks it loads
+  again.
+- When an update to a new version ends, the page loads again by itself, so it
+  shows the version the site now runs instead of the one it was opened on. A
+  rollback leaves the page as it is.
+
+### Upgrade notes
+
+- An update from 1.3.1 is followed by 1.3.1's page, which can still show the
+  error window if a check fails while the site switches versions. The update
+  carries on regardless, and reloading the page shows where it stands. The
+  page does load the new version by itself when the update ends. Updates
+  from 1.3.2 on get all of the fixes above.
+
 ## 1.3.1
 
 1.3.1 is the first published 1.3 release. It carries every change prepared
 for 1.2.0, which was never published, and for 1.3.0, which was tagged but
-not released (below), so these notes cover everything new since 1.1.1. A
+not released, so these notes cover everything new since 1.1.1. A
 site can now update itself from **Updates** with one click and roll back on
 its own if the update fails, and administrators can install plugins and
 themes from the signed KomaEngine directory or from a ZIP file. Both trust

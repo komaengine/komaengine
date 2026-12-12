@@ -972,7 +972,7 @@ A bundled plugin is a directory under `plugins/`:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.3.1
+  FROM ghcr.io/komaengine/komaengine:1.3.2
   COPY reading-note /var/www/html/plugins/reading-note
   ```
 

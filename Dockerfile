@@ -15,7 +15,7 @@ RUN npm run build
 # ---- Stage 2: runtime (Apache + PHP-FPM 8.4) ----
 FROM php:8.4.28-fpm-bookworm@sha256:54ce0ded7582385bf6b522aff920d2eff5ec60da9476d8c52ce6aa69c9c5c7cb AS runtime
 
-ARG KOMA_RELEASE_VERSION=1.3.1
+ARG KOMA_RELEASE_VERSION=1.3.2
 ARG KOMA_RELEASE_COMMIT=unavailable
 ARG KOMA_RELEASE_DIRTY=unknown
 ARG KOMA_RELEASE_BUILD_ID=development

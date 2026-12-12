@@ -25,8 +25,8 @@ existing extracted package after a verified backup, and performs an exact-code
 rollback. This is Docker machine evidence, not real shared-host acceptance.
 
 The previous ref defaults to the parent of the current ref. To prove the
-upgrade from the last release, pass its maintainer freeze, for 1.1.1:
-  --previous-ref 8c2d0a3880a3a14d4b11fa56eb3007fedb6a62ab
+upgrade from the last release, pass its maintainer freeze, for 1.3.1:
+  --previous-ref 8d0e4b5fd67af371ddabaa2f2303849532516582
 Each package is inspected with its own revision's inspect-artifact.sh; the
 previous package skips only the dependency audit.
 EOF
