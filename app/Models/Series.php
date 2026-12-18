@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Media\MediaUrls;
 use App\Support\Facades\Hook;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -171,22 +172,27 @@ class Series extends Model
         });
     }
 
-    public function coverUrl(): ?string
+    /**
+     * The cover's URL, or null without one: on the CDN when one is set and
+     * the series is public to everyone, else this site's (MediaUrls). Admin
+     * screens pass `cdn: false`.
+     */
+    public function coverUrl(bool $cdn = true): ?string
     {
         if (blank($this->cover_path)) {
             return null;
         }
 
-        return route('media.series', ['series' => $this, 'variant' => 'cover']);
+        return app(MediaUrls::class)->series($this, 'cover', $cdn);
     }
 
-    public function coverThumbnailUrl(): ?string
+    public function coverThumbnailUrl(bool $cdn = true): ?string
     {
         if (filled($this->cover_thumbnail_path)) {
-            return route('media.series', ['series' => $this, 'variant' => 'thumbnail']);
+            return app(MediaUrls::class)->series($this, 'thumbnail', $cdn);
         }
 
-        return $this->coverUrl();
+        return $this->coverUrl($cdn);
     }
 
     /**

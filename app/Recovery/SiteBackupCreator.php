@@ -4,10 +4,17 @@ namespace App\Recovery;
 
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Themes\ThemeManager;
+use App\Media\MediaStorage;
+use App\Media\Migration\MediaWriteFreeze;
+use App\Media\ReferencedMedia;
 use FilesystemIterator;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FileAttributes;
+use League\Flysystem\FilesystemOperator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -27,6 +34,22 @@ class SiteBackupCreator
 
     public function create(string $destination, ?string $secretBundle): SiteBackup
     {
+        // A bucket site's media is copied from the bucket. Settings that
+        // cannot be used give a disk that refuses every call, and a backup
+        // must never go without media, so refuse before anything is written
+        // or maintenance mode starts.
+        $media = app(MediaStorage::class);
+        $bucketMedia = ! $media->isLocal();
+        if ($bucketMedia && $media->configured() !== []) {
+            throw new SiteBackupException('This site\'s media storage settings cannot be used, so its media cannot be backed up. Run php artisan koma:doctor to see which value to fix. Nothing was written.');
+        }
+
+        // While a media migration holds its write freeze, the site can
+        // switch storage in the middle of the backup's media copy.
+        if (app(MediaWriteFreeze::class)->active()) {
+            throw new SiteBackupException('Media changes are paused while media moves to new storage (php artisan koma:media:migrate), so the site cannot be backed up now. Finish or abort the move, then back up again. Nothing was written.');
+        }
+
         $target = $this->validateDestination($destination);
         $secretBundle = $this->validateSecretBundle($secretBundle);
         $connection = $this->databaseConnection();
@@ -50,7 +73,7 @@ class SiteBackupCreator
                 ]);
             }
 
-            $manifest = $this->capture($stage, $connection, $secretBundle);
+            $manifest = $this->capture($stage, $connection, $secretBundle, $bucketMedia);
             $manifestPath = $stage.DIRECTORY_SEPARATOR.'manifest.json';
             file_put_contents(
                 $manifestPath,
@@ -85,7 +108,7 @@ class SiteBackupCreator
     /**
      * @return array<string, mixed>
      */
-    private function capture(string $stage, Connection $connection, string $secretBundle): array
+    private function capture(string $stage, Connection $connection, string $secretBundle, bool $bucketMedia): array
     {
         $files = [];
         $driver = $connection->getDriverName();
@@ -105,7 +128,11 @@ class SiteBackupCreator
         $privateInputs = $this->throughStorageLink(
             (string) config('filesystems.disks.local.root', storage_path('app/private')),
         );
-        $this->copyDirectory($publicMedia, $stage.'/storage/public/media', 'public_media', $stage, $files);
+        if ($bucketMedia) {
+            $this->copyBucketMedia($connection, $stage, $files);
+        } else {
+            $this->copyDirectory($publicMedia, $stage.'/storage/public/media', 'public_media', $stage, $files);
+        }
         $this->copyDirectory($privateInputs, $stage.'/storage/private', 'private_input', $stage, $files);
 
         $composerLockPath = base_path('composer.lock');
@@ -514,6 +541,146 @@ class SiteBackupCreator
             'bytes' => $bytes,
             'sha256' => hash_final($hash),
         ];
+    }
+
+    /**
+     * Streams every object in the media bucket into storage/public/media/,
+     * where a local site's media goes, with the same records, so a bucket
+     * site's backup is an ordinary v1 backup that records nothing about the
+     * bucket (O6). KomaEngine's own .koma/ folder is left out. An object
+     * name that is not a plain relative path, or any listing or read error,
+     * fails the whole backup. Then every media file the database names must
+     * be among the copied objects.
+     *
+     * @param  array<int, array{role: string, path: string, bytes: int, sha256: string}>  $files
+     */
+    private function copyBucketMedia(Connection $connection, string $stage, array &$files): void
+    {
+        $target = $stage.'/storage/public/media';
+        $this->ensureDirectory($target);
+        $captured = [];
+        $step = 'list';
+        $key = null;
+
+        try {
+            $disk = Storage::build(MediaStorage::transferConfig((array) config('filesystems.disks.media')))->getDriver();
+
+            foreach ($disk->listContents('', true) as $item) {
+                if (! $item->isFile() || MediaKeys::isOwn($item->path())) {
+                    continue;
+                }
+
+                $key = $item->path();
+                if (! MediaKeys::isSafe($key)) {
+                    throw new SiteBackupException('The media bucket holds an object whose name is not a plain relative path, so the backup stopped: "'
+                        .MediaKeys::printable($key).'". Rename or remove that object, then back up again. Nothing was published.');
+                }
+
+                $step = 'read';
+                $files[] = $this->copyBucketObject($disk, $key, $item instanceof FileAttributes ? $item->fileSize() : null, $target.'/'.$key, $stage);
+                $captured[$key] = true;
+                $step = 'list';
+                $key = null;
+            }
+        } catch (SiteBackupException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            // The message can name the endpoint, so only fixed fields are logged.
+            Log::warning('A full-site backup could not read the media bucket.', ['step' => $step, 'key' => $key]
+                + MediaStorage::failureContext($exception));
+
+            throw new SiteBackupException($step === 'read'
+                ? 'A media object could not be read from the bucket: "'.MediaKeys::printable((string) $key).'". Run php artisan koma:doctor, then back up again. Nothing was published.'
+                : 'The media bucket could not be listed. Run php artisan koma:doctor, then back up again. Nothing was published.');
+        }
+
+        $this->assertReferencedMediaCaptured($connection, $captured);
+    }
+
+    /**
+     * @return array{role: string, path: string, bytes: int, sha256: string}
+     */
+    private function copyBucketObject(FilesystemOperator $disk, string $key, ?int $listedBytes, string $destination, string $stage): array
+    {
+        $this->ensureDirectory(dirname($destination));
+
+        $input = $disk->readStream($key);
+        $output = fopen($destination, 'xb');
+        if (! is_resource($input) || $output === false) {
+            if (is_resource($input)) {
+                fclose($input);
+            }
+            if (is_resource($output)) {
+                fclose($output);
+            }
+            throw new SiteBackupException('Backup artifact could not be copied safely.');
+        }
+
+        $hash = hash_init('sha256');
+        $bytes = 0;
+        try {
+            while (! feof($input)) {
+                $chunk = fread($input, 1024 * 1024);
+                if ($chunk === false || ($chunk === '' && (stream_get_meta_data($input)['timed_out'] ?? false))) {
+                    throw new SiteBackupException('A media object could not be read from the bucket: "'.MediaKeys::printable($key).'". Nothing was published.');
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $this->writeAll($output, $chunk);
+                hash_update($hash, $chunk);
+                $bytes += strlen($chunk);
+            }
+        } finally {
+            fclose($input);
+            fclose($output);
+        }
+
+        // The listing and the read disagree when an object changed, or the
+        // read was cut short, while the backup ran.
+        if ($listedBytes !== null && $bytes !== $listedBytes) {
+            throw new SiteBackupException('Media object "'.MediaKeys::printable($key).'" changed or was cut short while it was copied. Stop everything that writes media, then back up again. Nothing was published.');
+        }
+
+        return [
+            'role' => 'public_media',
+            'path' => str_replace(DIRECTORY_SEPARATOR, '/', substr($destination, strlen($stage) + 1)),
+            'bytes' => $bytes,
+            'sha256' => hash_final($hash),
+        ];
+    }
+
+    /**
+     * Every page image, cover, cover thumbnail, logo, and icon the database
+     * names must be in the backup. A bucket listing cannot show what is
+     * missing from it, so this is what stops a backup from verifying clean
+     * without media.
+     *
+     * @param  array<string, true>  $captured
+     */
+    private function assertReferencedMediaCaptured(Connection $connection, array $captured): void
+    {
+        $missing = [];
+
+        try {
+            foreach (ReferencedMedia::paths($connection) as $path) {
+                if (! isset($captured[$path])) {
+                    $missing[$path] = true;
+                }
+            }
+        } catch (Throwable) {
+            throw new SiteBackupException('The media files the database refers to could not be read, so the backup could not be checked. Nothing was published.');
+        }
+
+        if ($missing !== []) {
+            $count = count($missing);
+            $shown = array_map(fn (string $path): string => '"'.MediaKeys::printable($path).'"', array_slice(array_keys($missing), 0, 5));
+
+            throw new SiteBackupException("{$count} media ".($count === 1 ? 'file' : 'files')
+                .' the database refers to '.($count === 1 ? 'is' : 'are').' not in the media bucket, so the backup would be incomplete: '
+                .implode(', ', $shown).($count > 5 ? ', and '.($count - 5).' more' : '')
+                .'. Restore or remove '.($count === 1 ? 'it' : 'them').', then back up again. Nothing was published.');
+        }
     }
 
     /**

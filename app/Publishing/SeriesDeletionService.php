@@ -2,6 +2,7 @@
 
 namespace App\Publishing;
 
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
@@ -21,6 +22,8 @@ final class SeriesDeletionService
      */
     public function delete(Series $series): bool
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $mediaPaths = DB::transaction(function () use ($series): array {
             $lockedSeries = Series::query()
                 ->whereKey($series->getKey())

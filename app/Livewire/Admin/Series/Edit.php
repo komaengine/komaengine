@@ -5,6 +5,7 @@ namespace App\Livewire\Admin\Series;
 use App\Engine\Settings\Settings;
 use App\Media\ImageProcessingException;
 use App\Media\ImageProcessor;
+use App\Media\Migration\MediaWritesFrozen;
 use App\Media\PreparedCover;
 use App\Media\SeriesCoverService;
 use App\Models\Chapter;
@@ -268,7 +269,7 @@ class Edit extends Component
                     (float) $data['coverCropY'],
                     (float) $data['coverCropZoom'],
                 );
-            } catch (ImageProcessingException $e) {
+            } catch (ImageProcessingException|MediaWritesFrozen $e) {
                 $this->addError('cover', $e->getMessage());
 
                 return;
@@ -408,7 +409,13 @@ class Edit extends Component
             return;
         }
 
-        $cleanedUp = $deletion->delete($chapter);
+        try {
+            $cleanedUp = $deletion->delete($chapter);
+        } catch (MediaWritesFrozen $e) {
+            $this->notifyChapters($e->getMessage(), true);
+
+            return;
+        }
         unset($this->scheduleTimes[$chapterId], $this->chapterLanguages[$chapterId]);
         $this->selectedChapters = array_values(array_diff($this->selectedChapters, [$chapterId, (string) $chapterId]));
 
@@ -440,7 +447,13 @@ class Edit extends Component
         $label = fn (int $count): string => $count === 1 ? '1 chapter' : "{$count} chapters";
 
         if ($action === 'delete') {
-            $deleted = $deletion->deleteMany($this->series, $ids);
+            try {
+                $deleted = $deletion->deleteMany($this->series, $ids);
+            } catch (MediaWritesFrozen $e) {
+                $this->notifyChapters($e->getMessage(), true);
+
+                return;
+            }
             $message = $deleted === false
                 ? "Deleted {$label($selected)}, but some page files could not be removed. Check the application log."
                 : "Deleted {$label($deleted)}.";

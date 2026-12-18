@@ -91,7 +91,7 @@ done
 # selected tree contains.
 while IFS= read -r doc; do
     case "$doc" in
-        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md) ;;
+        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/storage.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md) ;;
         *)
             echo "Artifact ships a document that is not a published reference: $doc" >&2
             exit 1

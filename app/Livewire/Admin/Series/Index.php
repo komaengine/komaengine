@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin\Series;
 
+use App\Media\Migration\MediaWritesFrozen;
 use App\Models\Genre;
 use App\Models\Series as SeriesModel;
 use App\Models\Tag;
@@ -79,7 +80,14 @@ class Index extends Component
 
         $series = SeriesModel::query()->findOrFail($seriesId);
         $title = $series->title;
-        $mediaDeleted = $deletions->delete($series);
+
+        try {
+            $mediaDeleted = $deletions->delete($series);
+        } catch (MediaWritesFrozen $e) {
+            $this->notifySeries($e->getMessage(), true);
+
+            return;
+        }
 
         $this->resetPage();
 
@@ -121,8 +129,17 @@ class Index extends Component
             // Each series is its own transaction; a media cleanup failure on one
             // is reported and the rest are still deleted.
             $cleanupFailed = false;
-            foreach ($series as $item) {
-                $cleanupFailed = ! $deletions->delete($item) || $cleanupFailed;
+            try {
+                foreach ($series as $item) {
+                    $cleanupFailed = ! $deletions->delete($item) || $cleanupFailed;
+                }
+            } catch (MediaWritesFrozen $e) {
+                // Paused before the first, or (if the pause began meanwhile)
+                // after some were deleted; reloading shows which remain.
+                $this->resetPage();
+                $this->notifySeries($e->getMessage(), true);
+
+                return;
             }
 
             $this->resetPage();

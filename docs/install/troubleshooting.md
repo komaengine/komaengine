@@ -124,6 +124,26 @@ and `post_max_size`. KomaEngine then enforces its own decoded-image, 20 MB page,
 25 MB temporary page, and 500 MB archive limits. Corrupt, animated, oversized,
 or falsely named images are rejected intentionally.
 
+## Media in a bucket
+
+When images answer 503, uploads fail, or the Docker stack is unhealthy on a
+site whose media is in a bucket, run the operational doctor:
+
+```bash
+php artisan koma:doctor --mode=operational
+```
+
+Its `Media storage` line names the bucket, and a failed check gives a code
+and what to fix; the [storage guide](../storage.md#checking-the-bucket)
+explains each code. A failure at the `write` step with a key that may
+write can be a bucket that refuses the upload's `private` ACL (see
+[What was tested](../storage.md#what-was-tested)). Pages that show as
+unavailable after `MEDIA_DISK_DRIVER` was changed by hand were not moved:
+change it back, then move them as in
+[Switching an existing site](../storage.md#switching-an-existing-site). A
+move from Settings that waits for the queue worker needs the worker or
+the cron job in [Queue and scheduler](shared-hosting.md#queue-and-scheduler).
+
 ## Archive jobs stay queued or fail
 
 Run a worker on `archive-imports,default`; keep its 3,600-second timeout lower

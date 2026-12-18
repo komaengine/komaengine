@@ -51,11 +51,14 @@ class Koma
      * theme's own mark). Print the site title next to it when `show_title` is
      * true; `alt` is then empty so screen readers do not hear the title twice.
      *
+     * The URL is on the site's CDN when one is set; the admin passes
+     * `cdn: false`.
+     *
      * @return array{url: string, alt: string, width: int, height: int, show_title: bool}|null
      */
-    public static function logo(): ?array
+    public static function logo(bool $cdn = true): ?array
     {
-        $logo = app(SiteBranding::class)->logo();
+        $logo = app(SiteBranding::class)->logo($cdn);
 
         if ($logo === null) {
             return null;
@@ -78,9 +81,9 @@ class Koma
      *
      * @return array{url: string, type: string, size: int}|null
      */
-    public static function siteIcon(): ?array
+    public static function siteIcon(bool $cdn = true): ?array
     {
-        $icon = app(SiteBranding::class)->icon();
+        $icon = app(SiteBranding::class)->icon($cdn);
 
         return $icon === null ? null : [
             'url' => $icon['url'],

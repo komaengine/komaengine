@@ -31,6 +31,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [
             \App\Http\Middleware\EnsureKomaInstalled::class,
         ]);
+        // Media answers a CDN may keep go out without cookies; global, so it
+        // sees the cookies the web group adds. Nothing changes without a CDN.
+        $middleware->append(\App\Http\Middleware\ShareableMediaResponses::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(function (PostTooLargeException $exception, Request $request) {
@@ -47,5 +50,15 @@ return Application::configure(basePath: dirname(__DIR__))
             return $request->expectsJson()
                 ? response()->json(['message' => $exception->getMessage()], 403)
                 : response($exception->getMessage(), 403);
+        });
+
+        // Any media write that no screen or endpoint handles itself, while a
+        // media migration pauses them: a temporary refusal, never a 500.
+        $exceptions->render(function (\App\Media\Migration\MediaWritesFrozen $exception, Request $request) {
+            $headers = ['Retry-After' => (string) \App\Media\Migration\MediaWriteFreeze::RETRY_AFTER];
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $exception->getMessage()], 503, $headers)
+                : response($exception->getMessage(), 503, $headers);
         });
     })->create();

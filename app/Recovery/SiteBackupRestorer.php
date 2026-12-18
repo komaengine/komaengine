@@ -4,7 +4,12 @@ namespace App\Recovery;
 
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Themes\ThemeManager;
+use App\Media\MediaStorage;
+use App\Media\StorageMarker;
 use FilesystemIterator;
+use Illuminate\Support\Facades\Log;
+use League\Flysystem\FilesystemOperator;
+use PDO;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -33,13 +38,16 @@ class SiteBackupRestorer
         string $targetRoot,
         ?string $databaseCredentials = null,
         ?string $databaseTarget = null,
+        ?string $mediaTarget = null,
+        ?string $mediaCredentials = null,
     ): SiteBackupRestorePlan {
         $backup = $this->verifier->verify($backupPath);
         $target = $this->validateTarget($targetRoot, $backup->path);
         $this->assertNoInterruptedStaging($target);
         $database = $this->databaseTarget($backup, $databaseCredentials, $databaseTarget);
+        $bucket = $this->bucketTarget($backup, $mediaTarget, $mediaCredentials);
 
-        return new SiteBackupRestorePlan($backup, $target, $this->plannedActions($backup, $database), $database);
+        return new SiteBackupRestorePlan($backup, $target, $this->plannedActions($backup, $database, $bucket), $database, $bucket);
     }
 
     /**
@@ -52,22 +60,29 @@ class SiteBackupRestorer
         bool $force = false,
         ?string $databaseCredentials = null,
         ?string $databaseTarget = null,
+        ?string $mediaTarget = null,
+        ?string $mediaCredentials = null,
     ): SiteBackupRestorePlan {
         if (! $force) {
             throw new SiteBackupException('Site restore requires explicit force confirmation.');
         }
 
-        $plan = $this->inspect($backupPath, $targetRoot, $databaseCredentials, $databaseTarget);
+        $plan = $this->inspect($backupPath, $targetRoot, $databaseCredentials, $databaseTarget, $mediaTarget, $mediaCredentials);
         $stage = $this->stagePath($plan->targetRoot);
         // Null until the logical import starts writing to the target database.
         $databaseState = null;
         $database = null;
+        // Null until the first media upload to a bucket target.
+        $bucket = null;
+        $mediaState = null;
+        $uploaded = 0;
 
         try {
             // Re-verify immediately before the first write so an inspect result
             // cannot authorize a changed backup later in the same command.
             $backup = $this->verifier->verify($plan->backup->path);
             $database = $this->databaseTarget($backup, $databaseCredentials, $databaseTarget);
+            $bucket = $this->bucketTarget($backup, $mediaTarget, $mediaCredentials);
 
             if (! mkdir($stage, 0700)) {
                 throw new SiteBackupException('Restore staging directory could not be created.');
@@ -78,6 +93,10 @@ class SiteBackupRestorer
                     throw new SiteBackupException('Backup file inventory is invalid for restore.');
                 }
                 if ($database !== null && ($file['role'] ?? null) === 'database') {
+                    continue;
+                }
+                // A bucket target gets media straight from the verified backup.
+                if ($bucket !== null && ($file['role'] ?? null) === 'public_media') {
                     continue;
                 }
 
@@ -104,6 +123,37 @@ class SiteBackupRestorer
             $this->ensureDirectory($stage.'/storage/framework/cache');
             $this->ensureDirectory($stage.'/storage/framework/views');
             $this->createStorageLink($stage);
+
+            // The restored copy's media binding (O13) names the bucket target's
+            // new marker, or nothing for local media, so the copy can never
+            // pass the marker check against the source site's bucket. Its
+            // media_disk names where its media is now, and the source's
+            // Settings bucket values and secret are removed, so a copy never
+            // starts on the source's bucket (bindSqliteDatabase()).
+            $settings = $this->settingsTable();
+            $binding = null;
+            if ($bucket !== null) {
+                // Everything that can refuse is asked before the bucket is written.
+                if ($database === null && ! $this->sqliteHasTable($stage, $settings)) {
+                    throw new SiteBackupException("The backup's database has no {$settings} table, so a bucket target could not be bound to it. Nothing was written.");
+                }
+                if ($database !== null) {
+                    $this->mySqlRestorer->preflight($database);
+                }
+
+                $binding = StorageMarker::newBinding();
+                $disk = $this->mediaBucket($bucket);
+                $mediaState = 'uploading';
+                $this->uploadMedia($backup, $disk, $uploaded);
+                if ($database === null) {
+                    $this->bindSqliteDatabase($stage, $settings, $binding);
+                }
+                $this->writeMarker($disk, $binding);
+                $mediaState = 'uploaded';
+            } elseif ($database === null) {
+                $this->bindSqliteDatabase($stage, $settings, null);
+            }
+
             $this->beforePublish($stage);
 
             // Re-check the exact target immediately before the atomic publish.
@@ -117,28 +167,43 @@ class SiteBackupRestorer
                 $this->mySqlRestorer->restore($database);
                 $databaseState = 'loaded';
                 $this->afterDatabaseLoad($stage);
+                $this->mySqlRestorer->bindMedia($database, $settings, $binding);
             }
             if (! rename($stage, $plan->targetRoot)) {
                 throw new SiteBackupException('Restore staging directory could not be published atomically.');
             }
 
-            return new SiteBackupRestorePlan($backup, $plan->targetRoot, $plan->actions, $database);
+            return new SiteBackupRestorePlan($backup, $plan->targetRoot, $plan->actions, $database, $bucket);
         } catch (Throwable $exception) {
-            // The filesystem publishes atomically or not at all, but a logical
-            // import cannot be undone from here. Say exactly what state the
-            // target database is in instead of inviting a retry against it.
+            // Neither a bucket upload nor a logical import can be undone from
+            // here. Say exactly what was written instead of inviting a retry
+            // against it.
+            $bucketWritten = $bucket !== null && $mediaState !== null
+                ? ' The bucket target ('.$bucket->summary().') was written to as well: do not reuse that prefix either; use a new, empty prefix.'
+                : '';
             if ($database !== null && $databaseState === 'loading') {
                 throw new SiteBackupException(
                     "Logical database restore failed after it began writing to database [{$database->database}]. "
                     .'Nothing was published and the backup is unchanged. That database may be partly populated: '
-                    .'do not reuse it. Provision a new empty database and run the restore again.',
+                    .'do not reuse it. Provision a new empty database and run the restore again.'.$bucketWritten,
                 );
             }
             if ($database !== null && $databaseState === 'loaded') {
                 throw new SiteBackupException(
                     "The logical database was restored into [{$database->database}], but the site files were not "
                     .'published, so no restored site exists. The backup is unchanged. That database has no matching '
-                    .'files: do not reuse it. Provision a new empty database and run the restore again.',
+                    .'files: do not reuse it. Provision a new empty database and run the restore again.'.$bucketWritten,
+                );
+            }
+            if ($bucket !== null && $mediaState !== null) {
+                $reason = $exception instanceof SiteBackupException ? ' '.$exception->getMessage() : '';
+                $total = count(array_filter($plan->backup->manifest['files'], fn ($file) => is_array($file) && ($file['role'] ?? null) === 'public_media'));
+
+                throw new SiteBackupException(
+                    'Site restore stopped after it began writing media to the bucket target ('.$bucket->summary().').'
+                    .$reason." {$uploaded} of {$total} media files were uploaded and checked. Nothing was published and "
+                    .'the backup is unchanged. That prefix is partly written: do not reuse it. Use a new, empty prefix '
+                    .'and run the restore again.',
                 );
             }
 
@@ -290,7 +355,7 @@ class SiteBackupRestorer
     /**
      * @return list<array{action: string, source: string|null, target: string}>
      */
-    private function plannedActions(SiteBackup $backup, ?MySqlRestoreTarget $databaseTarget): array
+    private function plannedActions(SiteBackup $backup, ?MySqlRestoreTarget $databaseTarget, ?BucketMediaTarget $bucket = null): array
     {
         $actions = [];
         foreach ($backup->manifest['files'] as $file) {
@@ -302,6 +367,12 @@ class SiteBackupRestorer
                     'action' => 'load',
                     'source' => (string) ($file['path'] ?? ''),
                     'target' => 'database service: '.$databaseTarget->database,
+                ];
+            } elseif ($bucket !== null && ($file['role'] ?? null) === 'public_media') {
+                $actions[] = [
+                    'action' => 'upload',
+                    'source' => (string) ($file['path'] ?? ''),
+                    'target' => 'media bucket: '.$this->mediaKeyFor($file),
                 ];
             } else {
                 $actions[] = [
@@ -316,11 +387,256 @@ class SiteBackupRestorer
                 }
             }
         }
+        if ($bucket !== null) {
+            $actions[] = ['action' => 'mark', 'source' => null, 'target' => 'media bucket: '.StorageMarker::PATH.' (a new binding)'];
+            $actions[] = ['action' => 'bind', 'source' => null, 'target' => 'restored database: '.StorageMarker::SETTING
+                .', '.MediaStorage::DISK_SETTING.' = s3, the source\'s bucket settings removed'];
+        }
         $actions[] = ['action' => 'rebuild', 'source' => null, 'target' => 'storage/framework/cache'];
         $actions[] = ['action' => 'rebuild', 'source' => null, 'target' => 'storage/framework/views'];
         $actions[] = ['action' => 'link', 'source' => null, 'target' => 'public/storage -> ../storage/app/public'];
 
         return $actions;
+    }
+
+    /**
+     * The bucket a restore puts media into, or null for the target root's
+     * storage/app/media. A bucket target must be usable, must not be this
+     * site's own media prefix, and must hold no object at all.
+     */
+    private function bucketTarget(SiteBackup $backup, ?string $mediaTarget, ?string $mediaCredentials): ?BucketMediaTarget
+    {
+        $mediaTarget ??= 'local';
+        if ($mediaTarget === 'local') {
+            if ($mediaCredentials !== null) {
+                throw new SiteBackupException('--media-credentials is only used with --media-target=bucket.');
+            }
+
+            return null;
+        }
+        if ($mediaTarget !== 'bucket') {
+            throw new SiteBackupException('The media target must be local or bucket.');
+        }
+
+        $bucket = BucketMediaTarget::fromCredentialsFile($mediaCredentials);
+        if ($bucket->overlaps((array) config('filesystems.disks.media'))) {
+            throw new SiteBackupException('The bucket media target is this site\'s own media bucket and prefix, or a folder that holds it or sits inside it. Restore into a new, empty prefix of its own.');
+        }
+
+        foreach ($backup->manifest['files'] as $file) {
+            if (is_array($file) && ($file['role'] ?? null) === 'public_media') {
+                $key = $this->mediaKeyFor($file);
+                if (MediaKeys::isOwn($key) || ! MediaKeys::isSafe($key)) {
+                    throw new SiteBackupException('The backup holds a media file that cannot become a bucket object: "'
+                        .MediaKeys::printable($key).'". Restore it into a local media target instead.');
+                }
+            }
+        }
+
+        try {
+            foreach ($this->mediaBucket($bucket)->listContents('', true) as $item) {
+                if ($item->isFile()) {
+                    throw new SiteBackupException('The bucket media target already holds files. A restore needs a new, empty prefix: set another MEDIA_S3_PREFIX in the media credentials file.');
+                }
+            }
+        } catch (SiteBackupException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            $code = $this->logBucketFailure('list', null, $exception);
+
+            throw new SiteBackupException("The bucket media target could not be listed ({$code}). "
+                .str_replace(':step', 'list', MediaStorage::PROBLEMS[$code] ?? MediaStorage::PROBLEMS['unexpected'])
+                .' The values come from the media credentials file.');
+        }
+
+        return $bucket;
+    }
+
+    /** The bucket target's disk; a seam for tests that stand in for a provider. */
+    protected function mediaBucket(BucketMediaTarget $bucket): FilesystemOperator
+    {
+        return $bucket->disk();
+    }
+
+    /**
+     * Uploads every media file from the verified backup, then reads it back
+     * and compares its size and SHA-256 with the manifest before the next.
+     */
+    private function uploadMedia(SiteBackup $backup, FilesystemOperator $disk, int &$uploaded): void
+    {
+        foreach ($backup->manifest['files'] as $file) {
+            if (! is_array($file) || ($file['role'] ?? null) !== 'public_media') {
+                continue;
+            }
+
+            $key = $this->mediaKeyFor($file);
+            $source = $backup->path.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, (string) $file['path']);
+            if (! is_file($source) || is_link($source)) {
+                throw new SiteBackupException('Verified backup artifact is missing or unsafe during restore.');
+            }
+            $this->assertNoSymlinks($source, 'Backup artifact path');
+
+            $step = 'write';
+            try {
+                $input = fopen($source, 'rb');
+                if ($input === false) {
+                    throw new SiteBackupException('Verified backup artifact could not be read during restore.');
+                }
+                try {
+                    $disk->writeStream($key, $input);
+                } finally {
+                    if (is_resource($input)) {
+                        fclose($input);
+                    }
+                }
+
+                $step = 'read';
+                [$bytes, $hash] = $this->hashStream($disk->readStream($key));
+            } catch (SiteBackupException $exception) {
+                throw $exception;
+            } catch (Throwable $exception) {
+                $code = $this->logBucketFailure($step, $key, $exception);
+
+                throw new SiteBackupException('Media file "'.MediaKeys::printable($key).'" could not be '
+                    .($step === 'write' ? 'uploaded to' : 'read back from')." the bucket target ({$code}).");
+            }
+
+            if ($bytes !== ($file['bytes'] ?? null) || ! is_string($file['sha256'] ?? null) || ! hash_equals($file['sha256'], $hash)) {
+                throw new SiteBackupException('Media file "'.MediaKeys::printable($key).'" read back from the bucket target does not match the backup.');
+            }
+
+            $uploaded++;
+        }
+    }
+
+    private function writeMarker(FilesystemOperator $disk, string $binding): void
+    {
+        try {
+            StorageMarker::write($disk, $binding);
+        } catch (Throwable $exception) {
+            $code = $this->logBucketFailure('write', StorageMarker::PATH, $exception);
+
+            throw new SiteBackupException("The marker could not be written to the bucket target ({$code}).");
+        }
+    }
+
+    /**
+     * @param  resource|mixed  $stream
+     * @return array{0: int, 1: string}
+     */
+    private function hashStream(mixed $stream): array
+    {
+        if (! is_resource($stream)) {
+            throw new SiteBackupException('The bucket target returned no data.');
+        }
+
+        $hash = hash_init('sha256');
+        $bytes = 0;
+        try {
+            while (! feof($stream)) {
+                $chunk = fread($stream, 1024 * 1024);
+                if ($chunk === false || ($chunk === '' && (stream_get_meta_data($stream)['timed_out'] ?? false))) {
+                    throw new SiteBackupException('The bucket target stopped answering while a media file was read back.');
+                }
+                hash_update($hash, $chunk);
+                $bytes += strlen($chunk);
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        return [$bytes, hash_final($hash)];
+    }
+
+    /** Logs fixed fields of a bucket failure, never its message, and returns its code. */
+    private function logBucketFailure(string $step, ?string $key, Throwable $exception): string
+    {
+        $code = MediaStorage::failureCode($exception, $step);
+        Log::warning('A full-site restore could not use the bucket media target.', ['code' => $code, 'step' => $step, 'key' => $key]
+            + MediaStorage::failureContext($exception));
+
+        return $code;
+    }
+
+    /**
+     * @param  array<string, mixed>  $file
+     */
+    private function mediaKeyFor(array $file): string
+    {
+        return $this->mapInventoryPath((string) ($file['path'] ?? ''), 'storage/public/media/', '');
+    }
+
+    /** The settings table under the running site's table prefix (DB_PREFIX). */
+    private function settingsTable(): string
+    {
+        $prefix = config('database.connections.'.config('database.default').'.prefix', '');
+        if (! is_string($prefix) || preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) !== 1) {
+            throw new SiteBackupException('The database table prefix (DB_PREFIX) is invalid for restore.');
+        }
+
+        return $prefix.'settings';
+    }
+
+    private function sqliteHasTable(string $stage, string $table): bool
+    {
+        try {
+            $database = new PDO('sqlite:'.$stage.'/database/database.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $query = $database->prepare("select count(*) from sqlite_master where type = 'table' and name = ?");
+            $query->execute([$table]);
+
+            return (int) $query->fetchColumn() > 0;
+        } catch (Throwable) {
+            throw new SiteBackupException('The restored SQLite database could not be read.');
+        } finally {
+            $query = $database = null;
+        }
+    }
+
+    /**
+     * Points the restored SQLite database's media settings at the restored
+     * media. A bucket target: the new binding, media_disk s3, and none of
+     * the source's bucket values, so the copy fails its check until its own
+     * bucket is set (in Settings or the environment). Local media ($binding
+     * null): no binding, no bucket values, and media_disk local. A database
+     * that needs no change is left byte for byte as it was.
+     */
+    private function bindSqliteDatabase(string $stage, string $table, ?string $binding): void
+    {
+        if (! $this->sqliteHasTable($stage, $table)) {
+            return;
+        }
+
+        $quoted = '"'.$table.'"';
+        $remove = $binding === null ? [StorageMarker::SETTING, ...MediaStorage::bucketSettingKeys()] : MediaStorage::bucketSettingKeys();
+        $marks = implode(', ', array_fill(0, count($remove), '?'));
+        try {
+            $database = new PDO('sqlite:'.$stage.'/database/database.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $now = now()->format('Y-m-d H:i:s');
+            $query = $database->prepare("select count(*) from {$quoted} where \"key\" in ({$marks})");
+            $query->execute($remove);
+            if ((int) $query->fetchColumn() > 0) {
+                $database->prepare("delete from {$quoted} where \"key\" in ({$marks})")->execute($remove);
+            }
+
+            if ($binding === null) {
+                $local = [MediaStorage::DISK_SETTING, json_encode(MediaStorage::LOCAL)];
+                $query = $database->prepare("select count(*) from {$quoted} where \"key\" = ? and \"value\" <> ?");
+                $query->execute($local);
+                if ((int) $query->fetchColumn() > 0) {
+                    $database->prepare("update {$quoted} set \"value\" = ?, \"updated_at\" = ? where \"key\" = ? and \"value\" <> ?")
+                        ->execute([$local[1], $now, ...$local]);
+                }
+            } else {
+                $upsert = $database->prepare("insert into {$quoted} (\"key\", \"value\", \"created_at\", \"updated_at\") values (?, ?, ?, ?) "
+                    .'on conflict ("key") do update set "value" = excluded."value", "updated_at" = excluded."updated_at"');
+                $upsert->execute([StorageMarker::SETTING, json_encode($binding, JSON_THROW_ON_ERROR), $now, $now]);
+                $upsert->execute([MediaStorage::DISK_SETTING, json_encode(MediaStorage::S3), $now, $now]);
+            }
+        } catch (Throwable) {
+            throw new SiteBackupException('The restored SQLite database\'s media binding could not be updated.');
+        } finally {
+            $query = $upsert = $database = null;
+        }
     }
 
     /**

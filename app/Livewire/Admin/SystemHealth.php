@@ -11,6 +11,8 @@ use App\Engine\Updates\CoreUpdateEligibility;
 use App\Engine\Updates\TestUpdateFeed;
 use App\Engine\Updates\UpdateCheck;
 use App\Engine\Updates\UpdateState;
+use App\Media\MediaStorage;
+use App\Media\Migration\MediaMigrationRunner;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +43,7 @@ class SystemHealth extends Component
         ],
         'media_driver' => [
             'label' => 'Manga storage',
-            'fix' => 'Community Edition keeps manga pages on the local disk. Set MEDIA_DISK_DRIVER=local in .env.',
+            'fix' => 'Set MEDIA_DISK_DRIVER=local in .env, or s3 with the MEDIA_S3_ settings in docs/storage.md.',
             'anchor' => 'permissions-and-storage-link',
         ],
         'database' => [
@@ -91,11 +93,25 @@ class SystemHealth extends Component
 
     public function render(): View
     {
-        $readiness = app(ReadinessChecks::class)->run('operational');
+        // A bucket check from the last few minutes is reused, so this page
+        // does not write to the bucket each time it loads.
+        $readinessChecks = app(ReadinessChecks::class);
+        $readiness = $readinessChecks->run('operational', cachedMediaCheck: true);
+        $media = $readinessChecks->mediaStatus();
         $checks = collect($readiness['checks'])
-            ->map(fn (bool $ok, string $name) => ['name' => $name, 'ok' => $ok] + (self::CHECKS[$name] ?? [
-                'label' => $name, 'fix' => '', 'anchor' => '',
-            ]))
+            ->map(function (bool $ok, string $name) use ($media) {
+                $check = ['name' => $name, 'ok' => $ok] + (self::CHECKS[$name] ?? [
+                    'label' => $name, 'fix' => '', 'anchor' => '',
+                ]);
+
+                if ($name === 'media_driver' && $media !== null) {
+                    $check['detail'] = app(MediaStorage::class)->summary()
+                        .($media->checkedAt !== null ? ' · checked '.CarbonImmutable::createFromTimestamp($media->checkedAt)->diffForHumans() : '');
+                    $check['fix'] = $media->problem() ?? $check['fix'];
+                }
+
+                return $check;
+            })
             ->values()
             ->all();
 
@@ -130,7 +146,28 @@ class SystemHealth extends Component
             'problems' => $problems,
             'docsUrl' => rtrim((string) config('koma.docs_url'), '/'),
             'staleMinutes' => self::STALE_AFTER_MINUTES,
+            'mediaMove' => $this->mediaMove(),
         ]);
+    }
+
+    /**
+     * An unfinished media move, or one removing its old copy: its step,
+     * progress, how long media changes have been paused, and whether
+     * something is working on it. Read-only; Settings runs it.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function mediaMove(): ?array
+    {
+        try {
+            $move = app(MediaMigrationRunner::class)->status();
+        } catch (Throwable) {
+            return null;
+        }
+
+        $pruning = $move !== null && $move['phase'] === 'completed' && in_array($move['activity'], ['queued', 'running', 'stalled'], true);
+
+        return $move !== null && (! $move['finished'] || $pruning) ? $move : null;
     }
 
     /**

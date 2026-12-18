@@ -2,6 +2,7 @@
 
 namespace App\Publishing;
 
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
@@ -35,6 +36,8 @@ final class ChapterDeletionService
      */
     public function deleteMany(Series $series, array $chapterIds): int|false
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $chapterIds = array_values(array_unique(array_map('intval', $chapterIds)));
 
         [$count, $mediaPaths] = DB::transaction(function () use ($series, $chapterIds): array {

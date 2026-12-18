@@ -63,6 +63,8 @@ cron limits, long-running process policy, or symlink policy.
 ## Host requirements
 
 - PHP 8.3–8.5 with GD, ZIP, PDO MySQL, mbstring, intl, bcmath, and fileinfo.
+  Media in a bucket also needs `curl` and `SimpleXML`
+  ([Media storage](../storage.md)); the local disk does not.
 - MySQL or MariaDB credentials with table DDL and normal read/write access.
   KomaEngine is tested with MariaDB 11.8 and MySQL 8.4.
 - A document root that points to the package's `public/` directory.
@@ -76,7 +78,9 @@ cron limits, long-running process policy, or symlink policy.
 - Permission to create `public/storage` as a link to `storage/app/public`.
   Manga pages and covers are stored separately under protected
   `storage/app/media` and are served only through KomaEngine authorization.
-- Local media storage. S3/R2/CDN media is not supported by Community Edition.
+- Room on the server for media, or a private S3-compatible bucket for it
+  instead (optional; see [Media storage](../storage.md), which also covers
+  an optional CDN).
 
 Treat a host that cannot point the document root at `public/`, create the exact
 storage link, or run the required background work as unsupported until a
@@ -168,7 +172,10 @@ already writable by PHP and no ownership changes are needed.
 
     The token is derived from the site's private `APP_KEY`; do not place it in
     a URL, log, screenshot, ticket, or chat. Confirm every required check is
-    ready, test the database connection, and create the first Administrator.
+    ready, test the database connection, choose where media lives (the local
+    disk, or a bucket as in
+    [Choosing a bucket when installing](../storage.md#choosing-a-bucket-when-installing)),
+    and create the first Administrator.
     The installer revokes its browser grant and writes a durable completion
     marker when setup succeeds.
 13. **Check the result:**
@@ -220,6 +227,7 @@ values you set or check:
 | `KOMA_QUEUE_VIA_SCHEDULER` | `true` | Already set. The one cron job also runs the queue worker. Set `false` only when a separate worker runs; see [Queue and scheduler](#queue-and-scheduler). |
 | `KOMA_UPDATE_CHECK` | (not set) | Optional. `false` keeps the update notice off even if an administrator turns it on under **Updates**. With it off, KomaEngine makes no update requests, not even **Check now**. |
 | `FILESYSTEM_DISK` | `public` | Already set. Manga pages are stored separately in protected storage. |
+| `MEDIA_DISK_DRIVER` | `local` | Written by the installer. Keep `local` when you choose a bucket in the installer or under **Settings → Media & Storage**: those store the bucket in the database. The `.env` comment about media storage names only the other way, setting `s3` and the `MEDIA_S3_*` values here; see [Who chooses](../storage.md#who-chooses). |
 | `LOG_STACK`, `LOG_DAILY_DAYS` | `daily`, `14` | Already set: one log file per day under `storage/logs`, kept for 14 days. |
 
 The installer rewrites `APP_NAME`, `APP_URL`, the database values, and a few
@@ -237,7 +245,8 @@ KomaEngine needs two kinds of background work:
 
 - **The scheduler** publishes scheduled chapters. Run it every minute.
 - **A queue worker** processes archive imports on the `archive-imports` and
-  `default` queues.
+  `default` queues, and a media move started from
+  **Settings → Media & Storage**.
 
 On a control panel, one cron job that runs every minute does both. Replace the
 folder with the full path to your `komaengine` folder and `php` with the full
@@ -292,6 +301,16 @@ runs for up to an hour is allowed, and import smaller archives if it is not.
 If the host stops a worker in the middle of an import, its lock can hold back
 new imports until it expires; see
 [Troubleshooting](troubleshooting.md#archive-jobs-stay-queued-or-fail).
+
+A media move between the local disk and a bucket from
+**Settings → Media & Storage** runs on the same worker, a batch of about a
+minute at a time. With the worker started by the cron job, it can wait up
+to a minute to start or to go on after a stop, and a host that stops long
+jobs can stop a batch; **Resume** goes on from there. This way of running a
+move was not exercised before 1.4.0 (see
+[On shared hosting](../storage.md#on-shared-hosting)). Where the host
+allows a long command over SSH, `php artisan koma:media:migrate` runs the
+same move without the queue.
 
 ## Update and rollback
 
@@ -351,7 +370,7 @@ checks that pass open under it, and **Health** shows the same.
 script). When every condition holds and a newer verified release is known,
 an administrator can click **Update to** that version
 ([one-click updates](#one-click-updates)); otherwise update by hand as above.
-One-click updates start with 1.3: going from 1.1.x or earlier to 1.3.2 is a
+One-click updates start with 1.3: going from 1.1.x or earlier to 1.4.0 is a
 manual update. The conditions are:
 
 - The site runs the official release ZIP (`KOMA_RUNTIME=standard`), and no

@@ -142,21 +142,9 @@
             </section>
         @endif
 
-        {{-- Media: storage panel --}}
+        {{-- Media: where media is kept, bucket settings, Test connection, switch --}}
         @if ($storage)
-            <section class="rounded-2xl border border-line bg-white p-[22px]">
-                <h2 class="mb-4 font-display text-base font-extrabold">Storage</h2>
-                <dl class="flex flex-col gap-2.5 text-[13px]">
-                    <div class="flex justify-between gap-3"><dt class="text-muted">Media disk</dt><dd class="font-mono font-semibold">{{ $storage['media_disk'] }} (local)</dd></div>
-                    <div class="flex justify-between gap-3"><dt class="text-muted">Media stored</dt><dd class="font-mono font-semibold">{{ \Illuminate\Support\Number::fileSize($storage['used_bytes']) }}</dd></div>
-                    <div class="flex justify-between gap-3"><dt class="text-muted">PHP upload_max_filesize</dt><dd class="font-mono font-semibold">{{ $storage['php_upload'] }}</dd></div>
-                    <div class="flex justify-between gap-3"><dt class="text-muted">PHP post_max_size</dt><dd class="font-mono font-semibold">{{ $storage['php_post'] }}</dd></div>
-                    <div class="flex justify-between gap-3"><dt class="text-muted">PHP memory_limit</dt><dd class="font-mono font-semibold">{{ $storage['php_memory'] }}</dd></div>
-                </dl>
-                <div class="mt-4 rounded-[10px] border border-dashed border-line bg-[#faf8f6] p-4 text-[12.5px] leading-5 text-faint">
-                    <span class="font-bold text-muted">Remote storage (S3 / R2 / CDN)</span> is not supported yet. Community Edition serves media from the local disk.
-                </div>
-            </section>
+            @include('livewire.admin.partials.storage-panel')
         @endif
 
         <div>

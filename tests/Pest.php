@@ -15,6 +15,11 @@ pest()->extend(Tests\TestCase::class)
  // ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
     ->in('Feature');
 
+// Bucket prefixes and path-less disks from Tests\Support\Buckets never
+// outlive the test that made them.
+uses()->afterEach(fn () => Tests\Support\Buckets::cleanUp())
+    ->in('Feature', '../extensions/plugins/premium-chapters/tests');
+
 // Premium Chapters reaches sites only through the directory, so its tests
 // find it where an installed extension lives, never among the bundled
 // plugins. They read the module in place and install nothing there.

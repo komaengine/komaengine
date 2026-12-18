@@ -195,6 +195,10 @@
                         <li>Before switching, KomaEngine keeps the current version and a copy of the database on this server, and goes back to them by itself if the new version fails its checks.
                             <span class="font-bold">That copy is not a backup.</span> Create one first with
                             <code class="font-mono text-[12px]">php artisan koma:site-backup:create</code> and keep it off this server.
+                            @if ($mediaInBucket)
+                                This site's media is in a bucket, which the update does not touch. The full-site backup downloads all of it to this server,
+                                so it needs room for it and takes as long as that download, and a provider that charges for downloads bills for it.
+                            @endif
                             <a href="{{ $backupGuideUrl }}" target="_blank" rel="noopener noreferrer" class="{{ $link }}">How to back up</a></li>
                     </ul>
                     <div class="mt-4 flex flex-wrap gap-2">

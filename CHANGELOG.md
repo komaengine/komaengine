@@ -3,6 +3,296 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.4.0
+
+1.4.0 lets a site keep its manga pages, covers, and branding images in a
+private bucket at Amazon S3 or an S3-compatible provider instead of on the
+server's disk. The local disk stays the default: an upgraded site keeps its
+media where it is, with the same addresses and headers, and needs no new
+setting. A bucket can be chosen in the web installer, under **Settings →
+Media & Storage**, or in the server environment; an existing site's media
+moves to a bucket or back while readers keep reading, and every copy is
+checked before the site switches; full-site backups and restores include
+bucket media in the unchanged `koma-site-backup-v1` format; and an optional
+CDN can cache the images that anyone may see. KomaEngine still serves every
+image itself after the same access checks, so the bucket stays private, and
+paid, members-only, private, and age-gated media is never linked on a CDN.
+All of it is part of the MIT Community Edition and uses no KomaEngine
+service: the server talks only to the bucket an administrator configures.
+Before release, bucket storage was tested against one S3-compatible test
+server only, not against Amazon S3, Cloudflare R2, Backblaze B2, or MinIO;
+see **Known limits**. There is no new core migration. The dependency updates
+under **Security** apply to every site.
+
+### Added
+
+- Manga pages, covers, and branding images can be kept in a private Amazon
+  S3 or S3-compatible bucket. The server environment chooses one with
+  `MEDIA_DISK_DRIVER=s3` and the `MEDIA_S3_*` values (`KOMA_MEDIA_*` under
+  Docker); where it sets none, the installer or **Settings → Media &
+  Storage** can (below). Readers still get every image through KomaEngine,
+  with the same access checks, and the bucket must stay private. The bucket
+  values are the only credentials used for media: never `AWS_*` variables,
+  `~/.aws` files, or a cloud server's metadata address. `koma:doctor`,
+  System Health, and the Docker healthcheck check the bucket and say what to
+  fix; a site's prefix is marked (`.koma/site.json`) so that a restored or
+  staging copy of the site cannot write over or delete the live site's
+  media. Local storage stays the default. See `docs/storage.md`.
+- **Settings → Media & Storage** chooses a bucket on a site whose server
+  environment sets none: a provider preset (hints only), the endpoint,
+  region, bucket, prefix, path-style addressing, and an access key whose
+  secret is stored encrypted with `APP_KEY`, like the SMTP password, and is
+  never sent back to the browser. **Test connection** checks the typed
+  values before they are saved and says what the prefix holds. A site with
+  no media yet switches between the local disk and the saved bucket with
+  one button, which marks the prefix and restarts the queue workers; a site
+  with media moves with the migration card below. An endpoint typed there
+  must be `https://` and may not be localhost or an IP address outside the
+  public internet, and each check connects only to addresses it looked up
+  and found not to be loopback, link-local (cloud metadata), or reserved
+  (`address_refused`). Checks are limited to six a minute per
+  administrator. A bucket set in the server environment, which still comes
+  first, is shown read-only. See `docs/storage.md`.
+- The web installer's **Where should pages live?** step offers an
+  S3-compatible bucket beside the local disk, which stays the default. It
+  takes the same values and runs the same **Test connection** as
+  **Settings → Media & Storage**, behind the setup token and limited to six
+  checks a minute per visitor; **Continue** waits for a passing test with
+  an empty prefix. The secret is held on the server, encrypted, and never
+  sent back to the browser. The install stores the bucket as Settings do,
+  marks the prefix, and keeps `MEDIA_DISK_DRIVER=local` in `.env`. The
+  choice is disabled, with the reason, where the server environment sets
+  media storage or PHP lacks `curl` or `SimpleXML`; the requirements list
+  those two as optional. A local install writes exactly what it did
+  before. See `docs/storage.md`.
+- `php artisan koma:media:migrate --to=bucket|local` moves an existing
+  site's media between `storage/app/media` and a bucket while readers keep
+  reading: it copies and hashes every file, pauses media changes for a
+  short last pass, checks every copy again, and only then lets the site
+  switch. `--dry-run` previews the count, bytes, and bucket downloads;
+  `--resume` continues an interrupted move and `--abort` cancels one before
+  the switch; `--finish` completes it after `MEDIA_DISK_DRIVER` is changed;
+  `--prune-source --confirm-prune` removes the old copy afterwards. While
+  media changes are paused, the admin says so, the bulk upload API answers
+  503 with `Retry-After`, archive imports wait in the queue, backups refuse
+  to start, and Health shows how long the pause has lasted. Release checks
+  move a Docker site local to bucket to local with every hash equal while
+  readers poll it (`tests/Release/media-migration-smoke.sh`). See
+  `docs/storage.md`.
+- **Settings → Media & Storage** moves a site that already has media, with
+  `koma:media:migrate`'s own steps run a batch at a time on the queue
+  worker. **Plan a move** shows both sides, the files, bytes, and bucket
+  downloads, an estimated time from a short sample, and whether a queue
+  worker answers; the card then follows each step, says when no progress
+  has been seen, and offers **Resume** after a stop and **Cancel the move**
+  before the switch. A site whose storage Settings choose switches by
+  itself; one whose storage comes from the environment stops verified with
+  media changes paused, names the variable to change, and finishes with
+  **Finish**. **Remove the old copy…** names the files and bytes and says
+  it cannot be undone before anything is removed. Every admin page shows a
+  banner while media changes are paused, and Health shows the move's step
+  and the pause's age. A site with `QUEUE_CONNECTION=sync` is pointed at
+  the command instead. See `docs/storage.md`.
+- Full-site backups and restores cover bucket media. On a bucket site,
+  `koma:site-backup:create` downloads every media object into the same
+  `koma-site-backup-v1` layout a local site uses, records nothing about the
+  bucket (no endpoint, name, prefix, key, or secret), and fails if the
+  database names media the bucket lacks. `koma:site-backup:restore` takes
+  `--media-target=bucket` and a mode-0600 `--media-credentials` file to
+  restore media into a new, empty bucket prefix, reading every upload back
+  to check it and giving the copy a marker of its own; by default media is
+  restored into the new site's folder, whatever the source was. A local
+  site's backup is unchanged. See `docs/storage.md` and
+  `docs/install/recovery.md`.
+- An optional CDN can sit in front of media that anyone may see: set its
+  `https://` address in **Settings → Media & Storage → CDN**, or
+  `MEDIA_CDN_URL` (`KOMA_MEDIA_CDN_URL` under Docker), which wins. Covers
+  and pages of public, published chapters that a signed-out visitor may
+  read, outside the mature-content gate, and the logo and icon, are then
+  linked on the CDN with a `?v=` that changes with the image, and sent with
+  `Cache-Control: public, max-age=3600` (branding keeps its year) and no
+  cookies; the CDN pulls them from the site, never from the bucket. Paid,
+  members-only, private, age-gated, and unpublished media stays on the
+  site's own address with `private, no-store`, and with a CDN set every
+  404, 503, and mature-content redirect on the media routes is
+  `private, no-store`. A page or cover that becomes paid, members-only,
+  private, or age-gated is linked on the site at once, but a copy the CDN
+  already holds stays at its old CDN address for up to an hour, and anyone
+  with that address can load it until then; KomaEngine does not purge the
+  CDN. The admin always links images on the site. Without a CDN, every
+  media URL and header is unchanged. See `docs/storage.md`.
+
+### Changed
+
+- **System Health** shows where media is kept and when the bucket was last
+  checked, with the fix for a failed check, and a **Media move** row under
+  **Background work** while a move runs. Its media check no longer says
+  that Community Edition keeps pages on the local disk, and the free-space
+  line reads "for local storage (`storage/`)".
+- The built-in themes' readers list each chapter's page folder once to mark
+  a missing page, instead of asking the media disk about every page, which
+  on a bucket would be one request per page. Pages and the "Page N is
+  unavailable." marker are unchanged.
+- The plugin guide now says to use the media disk only through its API,
+  never `path()` or PHP file functions, because it may be a bucket; the
+  theme guide says how to mark missing pages and link images so that a
+  bucket and a CDN work (see **Upgrade notes**).
+- On a bucket site, the **Updates** page's confirmation adds that the
+  update does not touch the bucket and that the full-site backup downloads
+  all of its media, with the room, time, and download charges that takes.
+  The recovery drill steps in `docs/OPERATIONS_RECOVERY_POLICY.md` cover
+  bucket sites: an empty prefix for the drill, the credentials file, and
+  egress.
+- A full-site restore removes the source's Settings bucket values and
+  secret from the restored database and sets its `media_disk` to where the
+  restored media is: `local`, or `s3` for a bucket target, whose copy then
+  fails its media check until its own bucket is set.
+- `koma:doctor` fails `media_driver` (`settings_bucket_ignored`) when media
+  that Settings moved into a bucket is left behind because `MEDIA_S3_*`
+  values in the environment now choose storage with
+  `MEDIA_DISK_DRIVER=local`.
+- A `MEDIA_DISK_DRIVER` other than `local` or `s3` no longer stops the whole
+  application, Artisan included, while its configuration loads: the site
+  starts, uploads and images fail, and `koma:doctor` names the variable.
+- On a bucket site, `koma:media:protect` and `koma:setup` say there is no
+  legacy public media to move, and refuse while legacy media remains in
+  `storage/app/public/media`, which is never copied to a bucket.
+- A failed listing of a chapter's page folder is logged as a fixed warning
+  without the storage error's message, instead of being reported with it.
+- Release checks drill a bucket site end to end on SQLite and MariaDB
+  (`tests/Release/site-backup-s3-smoke.sh`: backup, the 1.3.1 verifier,
+  destructive restore into a new prefix, bucket to local, local to bucket,
+  and a killed restore) and run a one-click update and rollback with media
+  in a bucket (`tests/Release/self-update-smoke.sh --bucket`).
+- Removes the `MEDIA_DISK_ROOT` line from `.env.example`; nothing read it.
+
+### Unchanged
+
+- The local disk is the default for new installs and stays in place on
+  upgrade. Without a bucket or a CDN, media addresses, response headers,
+  uploads, and deletions behave exactly as in 1.3.
+- The full-site backup format is still `koma-site-backup-v1`. A local
+  site's backup is unchanged, a bucket site's has the same layout, and the
+  1.3.1 verifier accepts both.
+- Koma Archive v1 and v2 are unchanged, and export and import work the
+  same on a bucket site.
+- The paywall: one access decision (`chapter.access`) still decides every
+  page image, a denied image is a 404 before any storage request, and paid
+  and other viewer-specific media is sent with `private, no-store` from the
+  site itself, never from the bucket or a CDN. Premium Chapters needs no
+  update.
+
+### Dependencies and requirements
+
+- Adds `league/flysystem-aws-s3-v3` (MIT) and the AWS SDK for PHP,
+  `aws/aws-sdk-php` (Apache-2.0), with `aws/aws-crt-php` (Apache-2.0),
+  `mtdowling/jmespath.php` (MIT), and `symfony/filesystem` (MIT). Release
+  builds trim the SDK to S3 and the few services its credential code
+  needs, and keep its `LICENSE` and `NOTICE`, so the release ZIP grows by
+  about 1 MB. A site on the local disk does not load the SDK. See
+  [PHP dependencies](docs/SUPPLY_CHAIN.md#php-dependencies).
+- A bucket needs PHP's `curl` and `SimpleXML` extensions; the local disk
+  does not. The installer lists them as optional and leaves the bucket
+  choice disabled, with the reason, while one is missing. The Docker image
+  includes both, and its build now checks for them.
+
+### Security
+
+- Dependencies are updated for advisories published December 16 and 17,
+  2026, and the release check's dependency audit refuses the earlier
+  versions: `symfony/http-foundation`, `symfony/http-kernel`,
+  `symfony/mailer`, `symfony/mime`, and `symfony/routing` from 7.4.24 to
+  7.4.27, `symfony/error-handler` from 7.3.2 to 7.4.27, `guzzlehttp/guzzle`
+  from 7.18.0 to 7.19.1, and `guzzlehttp/psr7` from 2.13.7 to 2.13.8. The
+  Symfony advisories (26 in all, five of them high) cover signed URIs,
+  HTTP cache keys, session handling, MIME and mailer header encoding,
+  routing, and error logging; the Guzzle one (high) covers a proxy taken
+  from a request header on command-line servers.
+
+### Known limits
+
+- **Providers.** Bucket storage was tested against one S3-compatible
+  server only: versitygw, a test server, running on the same machine as
+  KomaEngine. Amazon S3, Cloudflare R2, Backblaze B2, and MinIO are presets
+  that fill in hints, and none of them was tried before release. Run **Test
+  connection** before you move media, and please report a provider that
+  refuses something.
+- **ACLs and checksums.** Every upload asks for a `private` ACL, and
+  checksums are sent only where Amazon S3 requires them. A provider or
+  bucket that refuses ACLs, possibly an Amazon S3 bucket with ACLs disabled
+  (Object Ownership "Bucket owner enforced"), Cloudflare R2, or Backblaze
+  B2, would refuse every upload. This is a risk to check, not a known
+  failure: it was not tried, and there is no setting to leave the ACL out.
+  **Test connection** and `koma:doctor` upload their test file the same
+  way, so they show such a refusal before any media is stored.
+- **Timing and downloads.** The only timings come from the test server on
+  the same machine, with no network and no download charges: a 1.05 GB
+  backup of a bucket site took 22 seconds and its restore into a bucket
+  34, and a move of 20,033 files (270 MB) from Settings about 50 seconds.
+  They are not internet numbers. Over the internet, a backup takes at least
+  as long as downloading the whole prefix and a move into a bucket as long
+  as one upload and two downloads of it, plus a few requests per file, and
+  a provider that charges for downloads bills for each. **Plan a move**
+  times a sample against your own provider. See
+  [Costs and time](docs/storage.md#costs-and-time).
+- **Serving.** The server downloads every bucket image a reader loads and
+  sends it on, which costs server bandwidth, three bucket requests, and,
+  where the provider charges for it, download traffic each time. A CDN
+  takes most of that off media that anyone may see.
+- **Shared hosting.** A move from Settings runs on the queue worker, which
+  the cron job starts at most once a minute there, so it is slower; that
+  way of running it was not exercised before release, only the Docker
+  worker was. `koma:media:migrate` over SSH runs the same move without the
+  queue.
+- **CDN caching.** The CDN is optional. With one set, an image that becomes
+  paid, members-only, private, or age-gated stays at its old CDN address
+  for up to an hour (`max-age=3600`), and KomaEngine does not purge the
+  CDN.
+- Media is always served through KomaEngine; there are no direct or signed
+  bucket links. Only media goes in the bucket: the database, backups,
+  installed plugins and themes, logs, and the rest stay on the server.
+
+### Upgrade notes
+
+For operators:
+
+- Nothing changes until you choose a bucket or a CDN. An upgraded site
+  keeps its media in `storage/app/media`, and its `.env` or Docker env file
+  needs no new value (`KOMA_MEDIA_DISK_DRIVER` defaults to `local`). There
+  is no new core migration.
+- One-click updates to 1.4.0 start from 1.3.1. Docker sites update by image
+  as before ([Safe update outline](docs/install/docker.md#safe-update-outline)),
+  and sites on 1.1.x update by hand
+  ([Update and rollback](docs/install/shared-hosting.md#update-and-rollback)).
+- Before you choose a bucket, read [Media storage](docs/storage.md),
+  especially what was tested and what it costs. Back up the site, run
+  **Test connection**, plan the move in **Settings → Media & Storage**, and
+  keep the old copy until you have checked the site.
+- On a flat-file install, the comment about media storage in `.env` names
+  only `MEDIA_DISK_DRIVER=s3`. A bucket chosen in the installer or in
+  Settings keeps `MEDIA_DISK_DRIVER=local` in `.env`; leave it so. Adding
+  `MEDIA_S3_*` values to `.env` later hands the choice to the environment
+  (`settings_bucket_ignored`).
+- A bucket's secret key is encrypted with `APP_KEY`, like the SMTP
+  password: a site whose `APP_KEY` changes must enter it again, and a
+  restored copy never keeps the source's bucket values. A cached
+  configuration (`php artisan config:cache`) holds the decrypted secret, as
+  it holds the SMTP password.
+
+For plugin and theme authors:
+
+- Use the `media` disk only through its API (`put`, `get`, `readStream`,
+  `writeStream`, `exists`, `delete`, `files`), never `path()` or PHP file
+  functions on `storage/app/media`: on a bucket site there is no local
+  path, and a plugin that calls `path()` on the media disk breaks there.
+  See the [plugin guide](docs/plugin-development.md).
+- In a theme, mark missing pages with `App\Media\PageAvailability` rather
+  than calling `exists()` for each page, and link images with
+  `$page->url()`, `$series->coverUrl()`, `$series->coverThumbnailUrl()`,
+  `Koma::logo()`, and `Koma::siteIcon()`, never `route('media.…')`, so
+  that a CDN is used where it may be. See the
+  [theme guide](docs/theme-development.md).
+
 ## 1.3.2
 
 Fixes the **Updates** page during a one-click update, reported after a site

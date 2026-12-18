@@ -41,6 +41,9 @@
                         <span class="text-[13.5px] font-bold">{{ $check['label'] }}</span>
                         <span class="{{ $check['ok'] ? $okPill : $badPill }}">{{ $check['ok'] ? 'OK' : 'Needs attention' }}</span>
                     </div>
+                    @isset($check['detail'])
+                        <p class="mt-1 text-[12.5px] leading-5 text-faint" data-testid="health-check-detail">{{ $check['detail'] }}</p>
+                    @endisset
                     @unless ($check['ok'])
                         <p class="mt-1.5 text-[12.5px] leading-5 text-muted">
                             {{ $check['fix'] }}
@@ -119,6 +122,39 @@
                     <p class="mt-2 text-[12.5px] leading-5 text-muted">Run <code class="font-mono">php artisan queue:failed</code> to see why. A failed archive import can be retried from Import Archive.</p>
                 @endif
             </div>
+            @if ($mediaMove)
+                {{-- A media move runs on the queue worker; Settings → Media & Storage follows and controls it --}}
+                <div class="py-3" data-testid="health-media-move" data-phase="{{ $mediaMove['phase'] }}" data-activity="{{ $mediaMove['activity'] }}">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h3 class="font-bold">Media move</h3>
+                        <p class="flex items-center gap-2">
+                            <span class="text-muted">{{ $mediaMove['phase'] === 'completed' ? 'Removing the old copy' : $mediaMove['step'] }}</span>
+                            <span class="{{ in_array($mediaMove['activity'], ['queued', 'running'], true) && $mediaMove['error'] === null ? $okPill : $badPill }}">
+                                {{ match (true) {
+                                    $mediaMove['waiting_for_switch'] => 'Waiting for the switch',
+                                    $mediaMove['activity'] === 'running' => 'Running',
+                                    $mediaMove['activity'] === 'queued' => 'Queued',
+                                    $mediaMove['activity'] === 'stalled' => 'Stalled',
+                                    $mediaMove['error'] !== null => 'Stopped',
+                                    default => 'Not running',
+                                } }}
+                            </span>
+                        </p>
+                    </div>
+                    <p class="mt-1.5 text-[12.5px] leading-5 text-muted">
+                        From {{ $mediaMove['source'] }} to {{ $mediaMove['target'] }}:
+                        {{ number_format(min($mediaMove['copied'], $mediaMove['objects'])) }} of {{ number_format($mediaMove['objects']) }} files copied,
+                        {{ number_format(min($mediaMove['verified'], $mediaMove['objects'])) }} verified.
+                        @if ($mediaMove['frozen_since'])
+                            Media changes have been paused for {{ \Carbon\CarbonImmutable::createFromTimestamp($mediaMove['frozen_since'])->diffForHumans(syntax: \Carbon\CarbonInterface::DIFF_ABSOLUTE) }}.
+                        @endif
+                        @if ($mediaMove['error'])
+                            <span class="block font-semibold text-[#8a2f25]">{{ $mediaMove['error'] }}</span>
+                        @endif
+                        <a href="{{ route('admin.settings', ['tab' => 'media']) }}" class="font-bold text-[#8a2f25] underline">Settings → Media &amp; Storage</a>
+                    </p>
+                </div>
+            @endif
             <div class="py-3">
                 <h3 class="font-bold">How the queue runs</h3>
                 <p class="mt-1 text-[12.5px] leading-5 text-muted" data-testid="health-worker-mode">
@@ -208,7 +244,7 @@
             <h2 class="font-display text-base font-extrabold">Disk space</h2>
             @if ($disk)
                 <p class="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
-                    <span><span class="font-mono font-semibold">{{ \Illuminate\Support\Number::fileSize($disk['free'], 1) }}</span> free of {{ \Illuminate\Support\Number::fileSize($disk['total'], 1) }} for <code class="font-mono">storage/</code></span>
+                    <span><span class="font-mono font-semibold">{{ \Illuminate\Support\Number::fileSize($disk['free'], 1) }}</span> free of {{ \Illuminate\Support\Number::fileSize($disk['total'], 1) }} for local storage (<code class="font-mono">storage/</code>)</span>
                     <span class="{{ $disk['low'] ? $badPill : $okPill }}">{{ $disk['low'] ? 'Low' : 'OK' }}</span>
                 </p>
                 @if ($disk['low'])

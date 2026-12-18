@@ -110,11 +110,15 @@ Write down the PHP version you chose; the terminal commands later must use the
 same one.
 
 KomaEngine also needs the GD, ZIP, PDO MySQL, mbstring, intl, bcmath, and
-fileinfo extensions. Plesk's PHP builds normally include them, and the web
-installer checks them for you in step 9. To look now, choose
-**View the phpinfo() page** on the same PHP page. If one is missing, ask your
+fileinfo extensions. Plesk's PHP builds normally include them. The web
+installer checks GD, ZIP, and PDO MySQL for you in step 9, but not the
+others. To look now, choose **View the phpinfo() page** on the same PHP
+page. If one is missing, ask your
 host. If you administer the server yourself, go to **Tools & Settings** →
-**PHP Settings**, choose the PHP version, and enable it there.
+**PHP Settings**, choose the PHP version, and enable it there. To keep
+media in a bucket rather than on this server's disk, PHP also needs `curl`
+and `SimpleXML` (see [Media storage](../storage.md)); the local disk does
+not.
 
 ## 4. Upload and extract the ZIP
 
@@ -328,7 +332,7 @@ screens:
 | **Choose your language** | Pick the site language and choose **Continue**. |
 | **Welcome to the five-minute install** | A list of checks. Every required row must show it is ready. If **Web document root** is not ready, recheck step 5; for any other row, see [Troubleshooting](troubleshooting.md). Choose **Continue**. |
 | **Database connection** | The values from `.env` are already filled in. Type the database password, choose **Test connection**, wait for **Connection successful.**, then **Continue**. |
-| **Where should pages live?** | Keep **Local disk** and choose **Continue**. |
+| **Where should pages live?** | Keep **Local disk** and choose **Continue**. To keep media in a bucket instead, see [Choosing a bucket when installing](../storage.md#choosing-a-bucket-when-installing). |
 | **Set up your site** | Enter the site title, the address (`https://manga.example.com`), and your administrator name, email, and password. Choose **Install Koma Engine**. |
 | **Koma Engine is installed** | Choose **Open dashboard**. |
 

@@ -13,11 +13,9 @@ require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
-$mediaDirectory = Storage::disk('media')->path('recovery-queue');
-$mediaPath = $mediaDirectory.'/source.png';
+$mediaPath = 'recovery-queue/source.png';
 $archivePath = storage_path('app/private/archive-imports/source/recovery-runtime.koma.zip');
 
-File::ensureDirectoryExists($mediaDirectory);
 File::ensureDirectoryExists(dirname($archivePath));
 
 if (! function_exists('imagecreatetruecolor')) {
@@ -31,7 +29,12 @@ if ($image === false) {
 
 try {
     $color = imagecolorallocate($image, 55, 90, 150);
-    if ($color === false || ! imagefill($image, 0, 0, $color) || ! imagepng($image, $mediaPath)) {
+    ob_start();
+    $encoded = $color !== false && imagefill($image, 0, 0, $color) && imagepng($image);
+    $mediaBytes = ob_get_clean();
+
+    // Through the disk API, so the fixture works on any media driver.
+    if (! $encoded || ! is_string($mediaBytes) || ! Storage::disk('media')->put($mediaPath, $mediaBytes)) {
         throw new RuntimeException('The recovery queue image could not be written.');
     }
 } finally {
@@ -60,15 +63,14 @@ Page::query()->create([
     'image_path' => 'recovery-queue/source.png',
     'width' => 16,
     'height' => 16,
-    'file_size' => filesize($mediaPath),
+    'file_size' => strlen($mediaBytes),
 ]);
 
 try {
     app(SeriesArchiveExporter::class)->export($series, $archivePath);
 } finally {
     $series->delete();
-    File::delete($mediaPath);
-    File::deleteDirectory($mediaDirectory);
+    Storage::disk('media')->deleteDirectory('recovery-queue');
 }
 
 if (! is_file($archivePath)) {

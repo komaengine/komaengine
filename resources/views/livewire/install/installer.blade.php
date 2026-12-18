@@ -191,40 +191,126 @@
                 </div>
             @elseif ($step === 3)
                 <h1 class="font-display text-[21px] font-extrabold">Where should pages live?</h1>
-                <p class="mt-1.5 text-[13.5px] leading-6 text-muted">Local disk is the Community Edition setup path today. Object storage such as S3 or R2 is not supported yet.</p>
+                <p class="mt-1.5 text-[13.5px] leading-6 text-muted">Manga pages, covers, and your logo are kept on this server's disk or in a bucket. You can move them later under Settings → Media &amp; Storage.</p>
 
-                <div class="mt-5 flex flex-col gap-3">
-                    @foreach ($storageOptions as $option)
-                        <button type="button" wire:click="chooseStorage('{{ $option['id'] }}')" @disabled(! $option['enabled']) @class([
-                            'flex w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition',
-                            'border-koma bg-koma-soft' => $storageDriver === $option['id'],
-                            'border-line-soft bg-white hover:border-koma/40' => $storageDriver !== $option['id'] && $option['enabled'],
-                            'cursor-not-allowed border-line-soft bg-[#faf8f6] opacity-70' => ! $option['enabled'],
-                        ])>
-                            <span @class([
-                                'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
-                                'border-koma' => $storageDriver === $option['id'],
-                                'border-[#d6cfc7]' => $storageDriver !== $option['id'],
+                @if ($storageEnvironment)
+                    {{-- The server environment chooses media storage (docs/storage.md, "Who chooses"). --}}
+                    <div class="mt-5 rounded-xl border border-line-soft bg-[#faf8f6] px-4 py-3 text-[13px] leading-5" data-testid="installer-storage-environment">
+                        <span class="block font-bold">Set by the server environment</span>
+                        <span class="mt-0.5 block break-words font-mono text-[12.5px]">{{ $storageEnvironment }}</span>
+                        <span class="mt-1 block text-[12.5px] text-faint">MEDIA_DISK_DRIVER and the MEDIA_S3_* values choose media storage on this server, so it is changed there. See docs/storage.md.</span>
+                    </div>
+                @else
+                    <div class="mt-5 flex flex-col gap-3">
+                        @foreach ($storageOptions as $option)
+                            <button type="button" wire:click="chooseStorage('{{ $option['id'] }}')" @disabled(! $option['enabled']) data-testid="installer-storage-{{ $option['id'] }}" @class([
+                                'flex w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition',
+                                'border-koma bg-koma-soft' => $storageDriver === $option['id'],
+                                'border-line-soft bg-white hover:border-koma/40' => $storageDriver !== $option['id'] && $option['enabled'],
+                                'cursor-not-allowed border-line-soft bg-[#faf8f6] opacity-70' => ! $option['enabled'],
                             ])>
                                 <span @class([
-                                    'h-2.5 w-2.5 rounded-full',
-                                    'bg-koma' => $storageDriver === $option['id'],
-                                ])></span>
-                            </span>
-                            <span class="flex-1">
-                                <span class="block text-sm font-bold">{{ $option['name'] }}</span>
-                                <span class="mt-0.5 block text-[12.5px] text-faint">{{ $option['description'] }}</span>
-                            </span>
-                            @if ($option['badge'])
-                                <span class="rounded-md bg-koma px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white">{{ $option['badge'] }}</span>
-                            @endif
-                        </button>
-                    @endforeach
-                </div>
+                                    'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
+                                    'border-koma' => $storageDriver === $option['id'],
+                                    'border-[#d6cfc7]' => $storageDriver !== $option['id'],
+                                ])>
+                                    <span @class([
+                                        'h-2.5 w-2.5 rounded-full',
+                                        'bg-koma' => $storageDriver === $option['id'],
+                                    ])></span>
+                                </span>
+                                <span class="flex-1">
+                                    <span class="block text-sm font-bold">{{ $option['name'] }}</span>
+                                    <span class="mt-0.5 block text-[12.5px] text-faint">{{ $option['description'] }}</span>
+                                </span>
+                                @if ($option['badge'])
+                                    <span class="rounded-md bg-koma px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white">{{ $option['badge'] }}</span>
+                                @endif
+                            </button>
+                        @endforeach
+                    </div>
+
+                    @if ($storageDriver === 's3')
+                        {{-- The bucket, with Settings → Media & Storage's fields and checks. A typed
+                             secret is kept in this session on the server and never sent back. --}}
+                        @php
+                            $field = fn (string $key) => \App\Engine\Settings\SettingsSchema::fields()[$key];
+                            $inputClass = 'h-[42px] w-full rounded-[10px] border border-line px-3 font-mono text-[13px] outline-none focus:border-koma';
+                            $labelClass = 'mb-1.5 block text-[11.5px] font-bold uppercase tracking-wide text-muted';
+                        @endphp
+                        <div class="mt-5 flex flex-col gap-3" data-testid="installer-bucket-form">
+                            <p class="text-[12.5px] leading-5 text-muted">Create a private bucket and an access key for KomaEngine first; docs/storage.md lists the permissions it needs. Give this site an empty prefix of its own.</p>
+                            <div>
+                                <label for="bucket-provider" class="{{ $labelClass }}">{{ $field('media_s3_provider')['label'] }}</label>
+                                <select id="bucket-provider" wire:model.live="bucket.media_s3_provider" class="h-[42px] w-full rounded-[10px] border border-line bg-white px-3 text-[13.5px] outline-none focus:border-koma">
+                                    @foreach ($field('media_s3_provider')['options'] as $value => $label)
+                                        <option value="{{ $value }}">{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                                <p class="mt-1.5 text-[12px] leading-4 text-faint" data-testid="installer-bucket-hint">{{ $storageHints['note'] }} Every value stays editable.</p>
+                                @error('bucket.media_s3_provider') <p class="mt-1 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
+                            </div>
+                            @foreach (['media_s3_endpoint' => $storageHints['endpoint'], 'media_s3_region' => $storageHints['region'], 'media_s3_bucket' => 'my-komaengine-media', 'media_s3_prefix' => 'komaengine', 'media_s3_access_key_id' => ''] as $key => $placeholder)
+                                @php $fieldId = 'bucket-'.str_replace('_', '-', $key); @endphp
+                                <div>
+                                    <label for="{{ $fieldId }}" class="{{ $labelClass }}">{{ $field($key)['label'] }}</label>
+                                    <input id="{{ $fieldId }}" type="text" wire:model.live.blur="bucket.{{ $key }}" placeholder="{{ $placeholder }}" autocomplete="off" spellcheck="false" class="{{ $inputClass }}">
+                                    @isset($field($key)['help'])<p class="mt-1.5 text-[12px] leading-4 text-faint">{{ $field($key)['help'] }}</p>@endisset
+                                    @error('bucket.'.$key) <p class="mt-1 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
+                                </div>
+                            @endforeach
+                            <div>
+                                <label for="bucket-secret" class="{{ $labelClass }}">{{ $field('media_s3_secret_access_key')['label'] }}</label>
+                                <input id="bucket-secret" type="password" wire:model.live.blur="bucketSecret" autocomplete="new-password"
+                                    placeholder="{{ $secretHeld ? 'Kept for this install; type to replace it' : '' }}" class="{{ $inputClass }}">
+                                <p class="mt-1.5 text-[12px] leading-4 text-faint" data-testid="installer-bucket-secret-note">
+                                    {{ $secretHeld ? 'A secret is kept for this install on the server, not in this page. Leave the field empty to keep it.' : 'Stored encrypted with the application key (APP_KEY) when the site is installed.' }}
+                                </p>
+                                @error('bucketSecret') <p class="mt-1 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
+                            </div>
+                            <label class="flex cursor-pointer items-start gap-2 rounded-[10px] border border-line px-3 py-2.5 text-[13px] font-semibold">
+                                <input type="checkbox" wire:model.live="bucket.media_s3_path_style" class="mt-0.5 h-4 w-4 shrink-0 accent-koma">
+                                <span>
+                                    {{ $field('media_s3_path_style')['label'] }}
+                                    <span class="mt-0.5 block text-[12px] font-normal leading-4 text-faint">{{ $field('media_s3_path_style')['help'] }}</span>
+                                </span>
+                            </label>
+                        </div>
+
+                        <div class="mt-4 flex flex-col gap-3 rounded-[10px] border border-line bg-[#faf8f6] p-4 text-[12.5px] sm:flex-row sm:items-center">
+                            <button type="button" wire:click="testStorage" wire:loading.attr="disabled" wire:target="testStorage"
+                                class="shrink-0 rounded-[10px] bg-ink px-4 py-2.5 text-sm font-bold text-white hover:bg-ink-panel disabled:opacity-60">
+                                <span wire:loading.remove wire:target="testStorage">Test connection</span>
+                                <span wire:loading wire:target="testStorage">Testing...</span>
+                            </button>
+                            <span class="leading-4 text-faint">Writes, reads, lists, and deletes a small file under the prefix's .koma/ folder. Continue unlocks once the test passes with the values above.</span>
+                        </div>
+
+                        @if ($storageTest)
+                            <div role="status" data-testid="installer-storage-test" @class([
+                                'mt-3 rounded-[10px] px-4 py-3 text-[13px] leading-5',
+                                'bg-[oklch(0.7_0.13_150_/_0.14)] text-[oklch(0.42_0.12_150)]' => $storageTest['ready'],
+                                'bg-koma-soft text-koma' => ! $storageTest['ready'],
+                            ])>
+                                <p class="font-semibold">{{ $storageTest['message'] }}</p>
+                                @if ($storageTest['prefix'])<p class="mt-1">{{ $storageTest['prefix'] }}</p>@endif
+                                @foreach ($storageTest['warnings'] as $warning)
+                                    <p class="mt-1 font-semibold text-[#8a2f25]">{{ $warning }}</p>
+                                @endforeach
+                            </div>
+                        @endif
+                    @endif
+                @endif
+
+                @error('storage') <p class="mt-3 text-[12.5px] font-semibold text-koma" role="alert" data-testid="installer-storage-error">{{ $message }}</p> @enderror
 
                 <div class="mt-6 flex gap-2.5">
                     <button type="button" wire:click="back" class="rounded-[11px] bg-paper px-5 py-3 text-sm font-semibold text-[#57524c] hover:bg-line">Back</button>
-                    <button type="button" wire:click="next" class="flex-1 rounded-[11px] bg-koma px-4 py-3 text-sm font-bold text-white hover:bg-koma-hover">Continue</button>
+                    <button type="button" wire:click="next" @disabled(! $storageReady) @class([
+                        'flex-1 rounded-[11px] px-4 py-3 text-sm font-bold text-white',
+                        'bg-koma hover:bg-koma-hover' => $storageReady,
+                        'cursor-not-allowed bg-[#cabfb4]' => ! $storageReady,
+                    ])>Continue</button>
                 </div>
             @elseif ($step === 4)
                 <h1 class="font-display text-[21px] font-extrabold">Set up your site</h1>
@@ -314,7 +400,7 @@
                         <div class="mt-6 rounded-xl bg-[#faf8f6] p-4 text-left">
                             <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
                                 <div><div class="text-[11px] font-bold uppercase text-faint">Theme</div><div class="mt-1 font-bold">Aozora</div></div>
-                                <div><div class="text-[11px] font-bold uppercase text-faint">Storage</div><div class="mt-1 font-bold">Local disk</div></div>
+                                <div><div class="text-[11px] font-bold uppercase text-faint">Storage</div><div class="mt-1 font-bold">{{ $storageDriver === 's3' ? 'Bucket' : 'Local disk' }}</div></div>
                                 <div><div class="text-[11px] font-bold uppercase text-faint">Role</div><div class="mt-1 font-bold">Administrator</div></div>
                             </div>
                         </div>

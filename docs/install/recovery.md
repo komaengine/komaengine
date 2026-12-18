@@ -15,10 +15,12 @@ release and one consistent capture window:
 1. A transactionally consistent SQLite file or MySQL/MariaDB logical/physical
    database backup, including migration and settings tables and every
    plugin's tables.
-2. Protected manga media from `storage/app/media/` with paths, sizes, and
+2. Protected manga media from `storage/app/media/`, or on a bucket site
+   every object under the media prefix, with paths, sizes, and
    cryptographic hashes. The v1 archive retains its historical logical
    `storage/public/media/` name for compatibility, but restores those files
-   into protected storage.
+   into protected storage: the new site's `storage/app/media/`, or an empty
+   bucket prefix (see [below](#restoring-media-into-a-bucket)).
 3. Required private retained inputs under `storage/app/private/`, including
    archive sources still expected to be retryable.
 4. The exact KomaEngine release identity, `composer.lock`, enabled plugin/theme
@@ -85,15 +87,79 @@ migrations.
    migrations against an older backup.
 3. Restore ownership/permissions and the exact `public/storage` link.
 4. Clear/rebuild disposable caches and compiled assets.
-5. Start the matching release's web, worker, and scheduler services. Run any
+5. Set the restored site's media storage to the restore's media target
+   before it first starts: `MEDIA_DISK_DRIVER=local` for the default
+   target, or `MEDIA_DISK_DRIVER=s3` and the target prefix's `MEDIA_S3_*`
+   values for a bucket target (`KOMA_MEDIA_*` under Docker). The restore
+   report says which. A copy whose environment leaves storage to Settings
+   may instead get the target prefix's values under
+   **Settings → Media & Storage** once it starts: the restore removed the
+   source's Settings bucket values and secret, and set `media_disk` to the
+   target, so until then its media check fails rather than reaching the
+   source's bucket. Never start a copy with the source site's bucket
+   values: its marker check refuses that prefix, and the copy's media
+   would be unavailable.
+6. Start the matching release's web, worker, and scheduler services. Run any
    upgrade migrations only as a separate reviewed action after recovery is
    healthy; omit the Compose migration service during restore.
-6. Require operational doctor success, administrator authentication, catalog
+7. Require operational doctor success, administrator authentication, catalog
    access, a reader response, sampled media hash/HTTP checks, queue execution,
    and scheduler execution before reopening writes.
 
 Rollback means restoring the matching pre-upgrade code, database, media, and
 secret set. Replacing only code or only the database is not a valid rollback.
+
+## Restoring media into a bucket
+
+By default a restore copies the backup's media into the new site's
+`storage/app/media/`, whether the backup came from a local site or a bucket
+site, and removes any bucket binding and Settings bucket values from the
+restored database. To put the
+media into a bucket instead, create a new, empty prefix (in the same or
+another bucket) and a credentials file for it:
+
+```dotenv
+# Restore target for the copy
+MEDIA_S3_BUCKET=example-manga-media
+MEDIA_S3_REGION=auto
+MEDIA_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+MEDIA_S3_ACCESS_KEY_ID=<access key id>
+MEDIA_S3_SECRET_ACCESS_KEY=<secret access key>
+MEDIA_S3_PATH_STYLE=false
+MEDIA_S3_PREFIX=manga-restored
+```
+
+The file takes only `MEDIA_S3_*` lines (and `MEDIA_DISK_DRIVER=s3`, which
+may be left out), `#` comments, and blank lines, with the meanings in
+[the storage guide](../storage.md#settings). It must be an absolute path,
+mode 0600, owned by the user running the restore, and not a symbolic link,
+as for `--database-credentials`. Then inspect and restore:
+
+```text
+koma:site-backup:restore <backup> --target-root=<new-root> --media-target=bucket --media-credentials=<absolute-file>
+koma:site-backup:restore <backup> --target-root=<new-root> --media-target=bucket --media-credentials=<absolute-file> --force
+```
+
+The inspection lists the prefix and refuses one that holds any file,
+including a marker, and the restoring site's own bucket and prefix (or a
+folder that holds it or sits inside it). With `--force`, the restore uploads
+each media file straight from the verified backup, reads it back and
+compares its SHA-256 before the next, then writes a new marker to the
+prefix and records the same binding in the restored database. The
+credentials file's contents never enter output, logs, the restored target,
+or the backup; output names the bucket only by its endpoint host, bucket,
+region, and prefix. Each object may take up to 5 minutes to upload or read
+back. Reading back downloads every object again, so at a provider that
+charges for downloads (egress) a bucket restore costs about as much as the
+backup did, plus the upload requests.
+
+The restored database's binding names only the new prefix, so the copy can
+never use the source site's prefix, and a copy started against the source
+prefix is refused by the media check. Give the restored site the same
+`MEDIA_S3_*` values as the credentials file before it first starts (step 5
+of the restore order above), or enter them under
+**Settings → Media & Storage**, where the check accepts that prefix
+because its marker names the copy.
 
 ## When a restore is interrupted
 
@@ -113,8 +179,15 @@ The backup is never modified, so every recovery below starts from it again.
   content, so confirm no restore is still running, remove it yourself, and
   provision a new empty database if one was being loaded.
 
+- **While or after media is uploaded to a bucket target:** the command says
+  how many media files were uploaded and checked, and that the prefix is
+  partly written. Nothing was published. Do not reuse that prefix: a retry
+  against it is refused because it holds files. Use a new, empty prefix,
+  and remove the partial one with the provider's tools when convenient.
+
 There is no resume: an interrupted restore is always repeated in full from the
-verified backup into a new target and, for MySQL/MariaDB, a new empty database.
+verified backup into a new target and, for MySQL/MariaDB, a new empty database
+(and, for a bucket media target, a new empty prefix).
 SQLite restores publish the database with the rest of the filesystem in one
 atomic step and have no partly loaded state.
 
@@ -204,7 +277,10 @@ inspects by default, and restores only with `--force`, into a verified new
 staging target with the database, durable storage, release inventory,
 encrypted bundle, empty cache and views, and a checked storage link. MySQL and
 MariaDB restore uses a separate, empty database through a non-logged
-credentials file, and rejects a target that matches the active source.
+credentials file, and rejects a target that matches the active source. On a
+bucket site, `koma:site-backup:create` downloads every media object into the
+same v1 layout and checks it against the media the database names; a
+restore puts media into the new root or an empty bucket prefix.
 
 Before the first release these commands passed destructive drills in
 disposable Docker environments: a temporary SQLite site and a temporary Compose
@@ -215,6 +291,12 @@ earlier pre-release build, and the shared-hosting update and rollback path,
 were proven the same way, and one real cross-machine drill restored a small
 MariaDB site from a separate Ubuntu server. That site was a few hundred
 kilobytes with no manga media, so there is no production-scale recovery timing.
+For 1.4, sites with media in a bucket passed the same kind of destructive
+drill on SQLite and MariaDB against a throwaway S3-compatible test server,
+including a restore killed during its upload and a backup checked by the
+1.3.1 release's verifier; the
+[operations recommendations](../OPERATIONS_RECOVERY_POLICY.md#what-has-been-tested)
+give the timings.
 
 KomaEngine is not a disaster-recovery service: it supplies verified backup and
 restore commands, and the operator supplies the schedule, the off-host copy,

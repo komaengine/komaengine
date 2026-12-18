@@ -3,15 +3,30 @@
 namespace App\Livewire\Admin;
 
 use App\Branding\SiteBranding;
+use App\Engine\Health\Heartbeats;
 use App\Engine\Settings\Settings as SettingsStore;
 use App\Engine\Settings\SettingsConfigBridge;
 use App\Engine\Settings\SettingsSchema;
+use App\Jobs\MigrateMediaStorage;
 use App\Media\ImageProcessingException;
+use App\Media\MediaCdn;
+use App\Media\MediaStorage;
+use App\Media\MediaStorageStatus;
+use App\Media\MediaStorageSwitcher;
+use App\Media\Migration\MediaMigrationEstimate;
+use App\Media\Migration\MediaMigrationFailed;
+use App\Media\Migration\MediaMigrationRunner;
+use App\Media\Migration\MediaMigrationState;
+use App\Media\Migration\MediaMigrator;
+use App\Media\Migration\MediaWritesFrozen;
+use App\Media\StorageSwitchRefused;
 use App\Models\Series;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Spatie\Permission\Models\Role;
@@ -30,6 +45,13 @@ class Settings extends Component
      */
     public const SECRET_PLACEHOLDER = '••••••••';
 
+    /**
+     * Connection tests, switches, and checked saves of the bucket settings
+     * each administrator may run in a minute: each one makes this server
+     * connect to an address typed into the form.
+     */
+    public const STORAGE_CHECKS_PER_MINUTE = MediaStorage::CHECKS_PER_MINUTE;
+
     public string $tab = 'general';
 
     /** @var array<string, mixed> */
@@ -46,6 +68,36 @@ class Settings extends Component
      * A session flash would show again on the next page load.
      */
     public ?string $brandingNotice = null;
+
+    /**
+     * The last Test connection result: whether it passed, and fixed
+     * messages only. Never a credential or a provider's answer.
+     *
+     * @var array{ready: bool, message: string, prefix?: ?string, warnings?: list<string>}|null
+     */
+    public ?array $storageTest = null;
+
+    /**
+     * The move reviewed before it starts: where from and to, counts, bytes,
+     * the estimate, and when the queue was pinged. Locked, so only the
+     * server sets it.
+     *
+     * @var array<string, mixed>|null
+     */
+    #[Locked]
+    public ?array $migrationPlan = null;
+
+    /**
+     * What removing the old copy would remove, shown for confirmation.
+     * Locked: the removal needs this preview of the same move first.
+     *
+     * @var array{migration: string, objects: int, bytes: int, source: string, target: string}|null
+     */
+    #[Locked]
+    public ?array $prunePreview = null;
+
+    /** A notice about the move that is not an error, such as an abort waiting for a batch. */
+    public ?string $migrationNotice = null;
 
     public function mount(SettingsStore $settings, ?string $tab = null): void
     {
@@ -88,11 +140,32 @@ class Settings extends Component
             return;
         }
 
+        $storageKeys = self::storageKeys();
+        $storageChanges = $this->tab === 'media' ? $this->storageChanges($settings) : [];
+        if ($storageChanges === null) {
+            return;
+        }
+
+        if ($this->tab === 'media' && ! $this->cdnAddressAccepted($settings)) {
+            return;
+        }
+
         $store = [];
         $secrets = SettingsSchema::secretKeys();
         $secretChanges = [];
 
         foreach (SettingsSchema::keysForTab($this->tab) as $key) {
+            // Bucket values are written only when they changed and passed
+            // storageChanges(), so saving the upload limits stores none.
+            if (in_array($key, $storageKeys, true) && ! in_array($key, $storageChanges, true)) {
+                continue;
+            }
+
+            // MEDIA_CDN_URL sets the CDN, so the saved address stays as it is.
+            if ($key === MediaCdn::SETTING && MediaCdn::fromEnvironment()) {
+                continue;
+            }
+
             $value = $this->values[$key] ?? null;
 
             if (in_array($key, $secrets, true)) {
@@ -115,6 +188,12 @@ class Settings extends Component
         // done later in this request (the test email) uses the new values.
         app(SettingsConfigBridge::class)->apply();
 
+        if ($storageChanges !== []) {
+            // A remembered check is keyed by where the bucket is, not by its key.
+            app(MediaStorage::class)->forgetCheck();
+            $this->storageTest = null;
+        }
+
         // Permalink bases are read at route registration. If the route table is
         // cached, drop the stale cache so the new bases take effect.
         if ($this->tab === 'permalinks' && app()->routesAreCached()) {
@@ -122,6 +201,332 @@ class Settings extends Component
         }
 
         session()->flash('status', SettingsSchema::tabs()[$this->tab].' settings saved.');
+    }
+
+    /**
+     * Test connection: MediaStorage's probe and the prefix's marker, on the
+     * form's unsaved bucket values (a masked secret means the saved one), or
+     * on the environment's bucket when the environment manages storage. The
+     * active disk is not touched, and only fixed messages are shown.
+     */
+    public function testStorage(SettingsStore $settings, MediaStorage $media): void
+    {
+        Gate::authorize('manage_settings');
+        $this->storageTest = null;
+
+        if (! $this->storageCheckAllowed()) {
+            return;
+        }
+
+        if (MediaStorage::managedBy() === MediaStorage::SETTINGS) {
+            $this->validate($this->storageRules(), [], $this->validationAttributes());
+            $config = $this->storageCandidate($settings);
+            if (! $this->storageFieldsValid($config)) {
+                return;
+            }
+        } else {
+            $config = (array) config('filesystems.media_bucket');
+            if (($config['driver'] ?? null) !== MediaStorage::S3) {
+                $this->storageTest = ['ready' => false, 'message' => (new MediaStorageStatus(false, 'not_configured',
+                    invalid: (array) ($config['invalid'] ?? [])))->problem()];
+
+                return;
+            }
+        }
+
+        [$status, $prefix] = $media->inspect($config);
+        $this->storageTest = [
+            'ready' => $status->ready && in_array($prefix, ['empty', 'this_site'], true),
+            'message' => $status->ready
+                ? MediaStorage::connectedText($config)
+                : (string) $status->problem(),
+            'prefix' => $status->ready ? MediaStorage::prefixText($prefix) : null,
+            'warnings' => $status->warningMessages(),
+        ];
+    }
+
+    /**
+     * Switches a Settings-managed site with no media between the local disk
+     * and the saved bucket (MediaStorageSwitcher).
+     */
+    public function switchStorage(string $to, MediaStorageSwitcher $switcher): void
+    {
+        Gate::authorize('manage_settings');
+        $this->storageTest = null;
+
+        if (! $this->storageCheckAllowed()) {
+            return;
+        }
+
+        try {
+            $message = $switcher->switchTo(match ($to) {
+                'bucket' => MediaStorage::S3,
+                'local' => MediaStorage::LOCAL,
+                default => '',
+            });
+        } catch (StorageSwitchRefused|MediaMigrationFailed $refused) {
+            $this->addError('storage', $refused->getMessage());
+
+            return;
+        }
+
+        session()->flash('status', $message);
+    }
+
+    /**
+     * The migration card's plan: koma:media:migrate's dry run for the other
+     * storage, the bucket checked, an estimate from a short sample, and a
+     * ping so the card can say whether a queue worker answers.
+     */
+    public function planMigration(MediaMigrator $migrator, MediaMigrationEstimate $estimate, MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        if (! $this->storageCheckAllowed()) {
+            return;
+        }
+
+        $to = app(MediaStorage::class)->isLocal() ? 'bucket' : 'local';
+        try {
+            $plan = $migrator->plan($to);
+            $guess = $estimate->estimate($plan);
+        } catch (MediaMigrationFailed $failure) {
+            $this->addError('migration', $failure->getMessage());
+
+            return;
+        }
+
+        $this->migrationPlan = [
+            'direction' => $to,
+            'managed_by' => $plan['managed_by'],
+            'source' => $plan['source_summary'],
+            'target' => $plan['target_summary'],
+            'objects' => $plan['objects'],
+            'bytes' => $plan['bytes'],
+            'references' => $plan['references'],
+            'missing_references' => $plan['missing_references'],
+            'target_state' => $plan['target_state'],
+            'target_objects' => $plan['target_objects'],
+            'bucket_download_bytes' => $plan['bucket_download_bytes'],
+            'estimate_seconds' => $guess['seconds'],
+            'sampled' => $guess['sampled'],
+            'ping_at' => $this->queueRunsInRequest() ? null : $runner->ping(),
+        ];
+    }
+
+    public function cancelMigrationPlan(): void
+    {
+        Gate::authorize('manage_settings');
+        $this->migrationPlan = null;
+        $this->resetMigrationMessages();
+    }
+
+    /**
+     * Starts the planned move: the engine prepares the target and records
+     * the migration here, then queued batches (MigrateMediaStorage) copy,
+     * pause media changes, verify, and switch.
+     */
+    public function startMigration(MediaMigrator $migrator, MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        if ($this->migrationPlan === null) {
+            $this->addError('migration', 'Review the plan first: choose Plan a move.');
+
+            return;
+        }
+        if ($this->queueRunsInRequest()) {
+            $this->addError('migration', $this->syncQueueText('--to='.$this->migrationPlan['direction']));
+
+            return;
+        }
+        if (! $this->storageCheckAllowed()) {
+            return;
+        }
+
+        try {
+            // No time for copying here: the first batch does that on the queue.
+            $state = $migrator->start((string) $this->migrationPlan['direction'], microtime(true));
+        } catch (MediaMigrationFailed $failure) {
+            $this->addError('migration', $failure->getMessage());
+
+            return;
+        }
+
+        if (! $state->finished()) {
+            $runner->dispatch(MigrateMediaStorage::RESUME, $state->id());
+        }
+        $this->migrationPlan = null;
+    }
+
+    /** Queues the stopped or stalled move again from where it is. */
+    public function resumeMigration(MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        $state = MediaMigrationState::current();
+        if ($state === null || $state->finished()) {
+            $this->addError('migration', 'There is no unfinished media move.');
+
+            return;
+        }
+        if ($this->queueRunsInRequest()) {
+            $this->addError('migration', $this->syncQueueText('--resume'));
+
+            return;
+        }
+
+        $runner->dispatch(MigrateMediaStorage::RESUME, $state->id());
+    }
+
+    /** An environment-managed move, once MEDIA_DISK_DRIVER is changed: koma:media:migrate --finish, queued. */
+    public function finishMigration(MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        $state = MediaMigrationState::current();
+        if ($state === null || $state->finished()) {
+            $this->addError('migration', 'There is no unfinished media move.');
+
+            return;
+        }
+        if ($this->queueRunsInRequest()) {
+            $this->addError('migration', $this->syncQueueText('--finish'));
+
+            return;
+        }
+
+        $runner->dispatch(MigrateMediaStorage::FINISH, $state->id());
+    }
+
+    /**
+     * koma:media:migrate --abort. While a batch holds the migration lock,
+     * the abort is left for the chain, which stops after that batch.
+     */
+    public function abortMigration(MediaMigrator $migrator, MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        try {
+            $state = $migrator->abort();
+        } catch (MediaMigrationFailed $failure) {
+            $current = MediaMigrationState::current();
+            if ($failure->problem === 'busy' && $current !== null && ! $current->finished()) {
+                $runner->requestAbort($current->id());
+                $minutes = (int) ceil(max(1, (int) config('koma.media_migration.batch_seconds', 60)) / 60);
+                $this->migrationNotice = 'Cancelling: the move stops after the batch it is working on, within about '
+                    .($minutes === 1 ? 'a minute' : $minutes.' minutes').'. Media stays on '
+                    .MediaStorage::summarize((array) $current->get('source')).'.';
+
+                return;
+            }
+
+            $this->addError('migration', $failure->getMessage());
+
+            return;
+        }
+
+        $this->migrationNotice = 'Move cancelled. Media stays on '.MediaStorage::summarize((array) $state->get('source'))
+            .', and media changes are open again. What was copied stays on '.MediaStorage::summarize((array) $state->get('target'))
+            .'; a later move there reuses the place.';
+    }
+
+    /** koma:media:migrate --prune-source: what removing the old copy would remove, for confirmation. */
+    public function previewPrune(MediaMigrator $migrator): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        try {
+            $preview = $migrator->prune(false);
+        } catch (MediaMigrationFailed $failure) {
+            $this->addError('migration', $failure->getMessage());
+
+            return;
+        }
+
+        $state = MediaMigrationState::current();
+        if ($state === null) {
+            return;
+        }
+        if ($preview['objects'] === 0) {
+            $this->migrationNotice = 'The old copy on '.MediaStorage::summarize((array) $state->get('source')).' holds none of the moved files: nothing to remove.';
+
+            return;
+        }
+
+        $this->prunePreview = [
+            'migration' => $state->id(),
+            'objects' => $preview['objects'],
+            'bytes' => $preview['bytes'],
+            'source' => MediaStorage::summarize((array) $state->get('source')),
+            'target' => MediaStorage::summarize((array) $state->get('target')),
+        ];
+    }
+
+    public function cancelPrune(): void
+    {
+        Gate::authorize('manage_settings');
+        $this->prunePreview = null;
+    }
+
+    /** koma:media:migrate --prune-source --confirm-prune, queued; only after previewPrune() for this move. */
+    public function confirmPrune(MediaMigrationRunner $runner): void
+    {
+        Gate::authorize('manage_settings');
+        $this->resetMigrationMessages();
+
+        $state = MediaMigrationState::current();
+        $preview = $this->prunePreview;
+        $this->prunePreview = null;
+        if ($preview === null || $state === null || $state->id() !== $preview['migration'] || $state->phase() !== 'completed') {
+            $this->addError('migration', 'Review what would be removed first: choose Remove the old copy.');
+
+            return;
+        }
+        if ($this->queueRunsInRequest()) {
+            $this->addError('migration', 'This site runs queued work inside the web request (QUEUE_CONNECTION=sync), where removing many files could be cut off. Remove the old copy with php artisan koma:media:migrate --prune-source --confirm-prune instead.');
+
+            return;
+        }
+
+        $runner->dispatch(MigrateMediaStorage::PRUNE, $state->id());
+    }
+
+    private function resetMigrationMessages(): void
+    {
+        $this->resetErrorBag('migration');
+        $this->migrationNotice = null;
+    }
+
+    /** A synchronous queue runs a job inside the request that dispatches it. */
+    private function queueRunsInRequest(): bool
+    {
+        return config('queue.connections.'.config('queue.default').'.driver') === 'sync';
+    }
+
+    private function syncQueueText(string $option): string
+    {
+        return 'This site runs queued work inside the web request (QUEUE_CONNECTION=sync), where a long move would be cut off. Use php artisan koma:media:migrate '
+            .$option.' instead.';
+    }
+
+    /**
+     * A provider preset fills in what it knows: path-style addressing, and
+     * R2's region when none is typed yet.
+     */
+    public function updatedValues(mixed $value, string $key): void
+    {
+        if ($key !== MediaStorage::PROVIDER_SETTING || MediaStorage::managedBy() !== MediaStorage::SETTINGS) {
+            return;
+        }
+
+        $this->values = MediaStorage::applyPreset((string) $value, $this->values);
     }
 
     /**
@@ -175,14 +580,28 @@ class Settings extends Component
     public function removeLogo(SiteBranding $branding): void
     {
         Gate::authorize('manage_settings');
-        $branding->removeLogo();
+
+        try {
+            $branding->removeLogo();
+        } catch (MediaWritesFrozen $e) {
+            $this->addError('logoUpload', $e->getMessage());
+
+            return;
+        }
         $this->brandingNotice = 'Logo removed. The theme shows its own mark again.';
     }
 
     public function removeIcon(SiteBranding $branding): void
     {
         Gate::authorize('manage_settings');
-        $branding->removeIcon();
+
+        try {
+            $branding->removeIcon();
+        } catch (MediaWritesFrozen $e) {
+            $this->addError('iconUpload', $e->getMessage());
+
+            return;
+        }
         $this->brandingNotice = 'Site icon removed. Browsers use the default icon again.';
     }
 
@@ -206,7 +625,7 @@ class Settings extends Component
 
         try {
             $store(app(SiteBranding::class));
-        } catch (ImageProcessingException $exception) {
+        } catch (ImageProcessingException|MediaWritesFrozen $exception) {
             $this->addError($property, $exception->getMessage());
 
             return;
@@ -241,6 +660,193 @@ class Settings extends Component
         }
 
         return $ok;
+    }
+
+    /**
+     * The bucket values that changed, or null when the change is refused
+     * (with the reason in the error bag). The environment's bucket cannot be
+     * changed here. While media is in the bucket, new values must pass the
+     * check and reach this site's own prefix, such as a rotated key, so a
+     * save can never move the site away from its media.
+     *
+     * @return list<string>|null
+     */
+    protected function storageChanges(SettingsStore $settings): ?array
+    {
+        $changed = [];
+        foreach (self::storageKeys() as $key) {
+            $value = $this->values[$key] ?? null;
+            $before = $settings->get($key, SettingsSchema::fields()[$key]['default'] ?? null);
+            $differs = $key === MediaStorage::SECRET_SETTING
+                ? $value !== self::SECRET_PLACEHOLDER && (filled($value) || $settings->hasSecret($key))
+                : $this->castValue($key, $value) !== $this->castValue($key, $before);
+            if ($differs) {
+                $changed[] = $key;
+            }
+        }
+
+        if ($changed === []) {
+            return [];
+        }
+
+        if (MediaStorage::managedBy() !== MediaStorage::SETTINGS) {
+            $this->addError('storage', 'Bucket storage is set by the server environment, so it cannot be changed here. Nothing was saved.');
+
+            return null;
+        }
+
+        // The provider only chooses the form's hints.
+        if (array_diff($changed, [MediaStorage::PROVIDER_SETTING]) === []) {
+            return $changed;
+        }
+
+        $migration = MediaMigrationState::current();
+        if ($migration !== null && ! $migration->finished()) {
+            $this->addError('storage', 'A media migration is unfinished, so the bucket settings stay as they are until it is finished or aborted (php artisan koma:media:migrate). Nothing was saved.');
+
+            return null;
+        }
+
+        $config = $this->storageCandidate($settings);
+        if (! $this->storageEmpty($settings) && ! $this->storageFieldsValid($config)) {
+            return null;
+        }
+
+        if ($settings->get(MediaStorage::DISK_SETTING) === MediaStorage::S3) {
+            if (! $this->storageCheckAllowed()) {
+                return null;
+            }
+
+            [$status, $prefix] = ($config['driver'] ?? null) === MediaStorage::S3
+                ? app(MediaStorage::class)->inspect($config)
+                : [new MediaStorageStatus(false, 'not_configured', invalid: (array) ($config['invalid'] ?? [])), null];
+            if (! $status->ready || $prefix !== 'this_site') {
+                $this->addError('storage', 'Media is kept in the bucket now, so these settings may change only to values that pass the check and reach this site\'s own prefix. '
+                    .match (true) {
+                        ! $status->ready => $status->problem(),
+                        $prefix === 'empty' => 'The prefix these values reach is empty: it does not hold this site\'s media.',
+                        default => MediaStorage::prefixText($prefix),
+                    }
+                    .' To move media somewhere else, use php artisan koma:media:migrate. Nothing was saved.');
+
+                return null;
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * The CDN address: an https:// host name, kept in one spelling, or
+     * empty for none. While MEDIA_CDN_URL sets the CDN it cannot change
+     * here.
+     */
+    protected function cdnAddressAccepted(SettingsStore $settings): bool
+    {
+        $field = 'values.'.MediaCdn::SETTING;
+        $value = trim((string) ($this->values[MediaCdn::SETTING] ?? ''));
+
+        if (MediaCdn::fromEnvironment()) {
+            if ($value !== trim((string) $settings->get(MediaCdn::SETTING, ''))) {
+                $this->addError($field, 'The CDN address is set by the server environment (MEDIA_CDN_URL), so it cannot be changed here. Nothing was saved.');
+
+                return false;
+            }
+
+            return true;
+        }
+
+        if (($problem = MediaCdn::problem($value)) !== null) {
+            $this->addError($field, $problem);
+
+            return false;
+        }
+
+        $this->values[MediaCdn::SETTING] = MediaCdn::normalize($value) ?? '';
+
+        return true;
+    }
+
+    /**
+     * Bucket disk settings from the form, with the saved secret behind the
+     * mask.
+     *
+     * @return array<string, mixed>
+     */
+    protected function storageCandidate(SettingsStore $settings): array
+    {
+        $values = [];
+        foreach (array_keys(MediaStorage::SETTING_KEYS) as $key) {
+            $values[$key] = $this->castValue($key, $this->values[$key] ?? null);
+        }
+
+        $unreadable = false;
+        if (($this->values[MediaStorage::SECRET_SETTING] ?? null) === self::SECRET_PLACEHOLDER) {
+            $values[MediaStorage::SECRET_SETTING] = $settings->getSecret(MediaStorage::SECRET_SETTING);
+            $unreadable = $values[MediaStorage::SECRET_SETTING] === '' && $settings->hasSecret(MediaStorage::SECRET_SETTING);
+        }
+
+        return MediaStorage::settingsDiskConfig($values, $unreadable);
+    }
+
+    /** Whether every bucket value in the form is empty, which clears them. */
+    protected function storageEmpty(SettingsStore $settings): bool
+    {
+        foreach (array_keys(MediaStorage::SETTING_KEYS) as $key) {
+            $value = $this->values[$key] ?? null;
+            if ($key === MediaStorage::SECRET_SETTING && $value === self::SECRET_PLACEHOLDER) {
+                $value = $settings->hasSecret($key) ? 'saved' : '';
+            }
+            if (is_string($value) && trim($value) !== '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Puts each problem of a bucket disk built from the form on its field.
+     * Messages name the field and the rule, never the value.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    protected function storageFieldsValid(array $config): bool
+    {
+        foreach (MediaStorage::fieldProblems($config) as $key => $messages) {
+            foreach ($messages as $message) {
+                $this->addError('values.'.$key, $message);
+            }
+        }
+
+        return ($config['driver'] ?? null) === MediaStorage::S3;
+    }
+
+    /** Counts one storage check against the administrator's minute. */
+    protected function storageCheckAllowed(): bool
+    {
+        $limit = 'koma-storage-check:'.(string) auth()->id();
+        if (RateLimiter::tooManyAttempts($limit, self::STORAGE_CHECKS_PER_MINUTE)) {
+            $this->addError('storage', 'Too many storage checks in a minute. Wait '.RateLimiter::availableIn($limit).' seconds, then try again.');
+
+            return false;
+        }
+
+        RateLimiter::hit($limit, 60);
+
+        return true;
+    }
+
+    /** @return list<string> the media tab's bucket fields, which the Storage panel renders */
+    protected static function storageKeys(): array
+    {
+        return array_keys(array_filter(SettingsSchema::fields(), fn ($field) => ($field['panel'] ?? null) === 'storage'));
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    protected function storageRules(): array
+    {
+        return array_intersect_key($this->rules(), array_flip(array_map(fn ($key) => 'values.'.$key, self::storageKeys())));
     }
 
     /** @return array<string, array<int, mixed>> */
@@ -325,7 +931,7 @@ class Settings extends Component
     {
         $fields = array_filter(
             SettingsSchema::fields(),
-            fn ($field) => $field['tab'] === $this->tab,
+            fn ($field) => $field['tab'] === $this->tab && ! isset($field['panel']),
         );
 
         // Group by section, preserving declaration order.
@@ -340,26 +946,175 @@ class Settings extends Component
             'dependencyKeys' => SettingsSchema::dependencyKeys(),
             'storage' => $this->tab === 'media' ? $this->storageInfo() : null,
             'branding' => $this->tab === 'branding' ? [
-                'logo' => app(SiteBranding::class)->logo(),
-                'icon' => app(SiteBranding::class)->icon(),
+                'logo' => app(SiteBranding::class)->logo(cdn: false),
+                'icon' => app(SiteBranding::class)->icon(cdn: false),
             ] : null,
         ]);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * The Storage panel: where media is kept and its last check, the
+     * environment's bucket read-only (never a key or secret), or the form
+     * and switch on a Settings-managed site.
+     *
+     * @return array<string, mixed>
+     */
     protected function storageInfo(): array
     {
         $used = (int) \App\Models\Page::query()->sum('file_size')
             + (int) Series::query()->sum('cover_file_size')
             + (int) Series::query()->sum('cover_thumbnail_file_size');
 
+        $media = app(MediaStorage::class);
+        $managedBy = MediaStorage::managedBy();
+        $status = null;
+
+        // The last few minutes' check of the bucket in use.
+        if (! $media->isLocal()) {
+            $check = $media->check(cached: true);
+            $status = [
+                'ready' => $check->ready,
+                'problem' => $check->problem(),
+                'warnings' => $check->warningMessages(),
+                'checked_at' => $check->checkedAt,
+            ];
+        }
+
+        $saved = (array) config('filesystems.media_bucket');
+        $environment = null;
+        if ($managedBy === MediaStorage::ENVIRONMENT) {
+            $environment = ($saved['driver'] ?? null) === MediaStorage::S3
+                ? ['rows' => $this->environmentRows($saved), 'problem' => null]
+                : ['rows' => [], 'problem' => (new MediaStorageStatus(false, 'not_configured', invalid: (array) ($saved['invalid'] ?? [])))->problem()];
+        }
+
+        $to = $media->isLocal() ? 'bucket' : 'local';
+        $hasMedia = app(MediaStorageSwitcher::class)->hasMedia();
+        $migration = $this->migrationCard($to, $hasMedia, $to === 'local' || ($saved['driver'] ?? null) === MediaStorage::S3, $managedBy);
+
+        // The switch is for a site with no media; with media, the migration card moves it.
+        $switch = null;
+        if ($managedBy === MediaStorage::SETTINGS && ! $hasMedia && ! $migration['unfinished']) {
+            $switch = [
+                'to' => $to,
+                'ready' => $to === 'local' || ($saved['driver'] ?? null) === MediaStorage::S3,
+            ];
+        }
+
+        $cdn = null;
+        if (MediaCdn::fromEnvironment()) {
+            $address = trim((string) config('filesystems.media_cdn_url'));
+            $cdn = ['address' => $address, 'problem' => MediaCdn::problem($address)];
+        }
+
         return [
-            'disk' => (string) config('filesystems.default', 'local'),
-            'media_disk' => (string) config('koma.media_disk', config('filesystems.default', 'local')),
+            'cdn' => $cdn,
+            'managed_by' => $managedBy,
+            'local' => $media->isLocal(),
+            'summary' => $media->summary(),
+            'status' => $status,
+            'environment' => $environment,
+            'switch' => $switch,
+            'migration' => $migration,
+            'hints' => MediaStorage::PROVIDER_HINTS[$this->values[MediaStorage::PROVIDER_SETTING] ?? 'generic'] ?? MediaStorage::PROVIDER_HINTS['generic'],
             'used_bytes' => $used,
             'php_upload' => ini_get('upload_max_filesize'),
             'php_post' => ini_get('post_max_size'),
             'php_memory' => ini_get('memory_limit'),
+        ];
+    }
+
+    /**
+     * The migration card: the move on record and what runs it, or the way
+     * to plan one for a site with media.
+     *
+     * @return array<string, mixed>
+     */
+    protected function migrationCard(string $to, bool $hasMedia, bool $targetReady, string $managedBy): array
+    {
+        $status = app(MediaMigrationRunner::class)->status();
+        $unfinished = $status !== null && ! $status['finished'];
+        if ($this->prunePreview !== null && ($status === null || $status['id'] !== $this->prunePreview['migration'] || $status['phase'] !== 'completed')) {
+            $this->prunePreview = null;
+        }
+
+        // Whether a queue worker answered the plan's ping: null while one
+        // still may (the scheduler starts one only once a minute).
+        $worker = null;
+        $waited = null;
+        if ($this->migrationPlan !== null && $this->migrationPlan['ping_at'] !== null) {
+            $last = app(Heartbeats::class)->lastProcessedJob();
+            $waited = now()->getTimestamp() - $this->migrationPlan['ping_at'];
+            $patience = config('koma.queue.via_scheduler') ? 75 : 20;
+            $worker = $last !== null && $last['at']->getTimestamp() >= $this->migrationPlan['ping_at'] ? true : ($waited < $patience ? null : false);
+        }
+
+        $active = $status !== null && in_array($status['activity'], ['queued', 'running', 'stalled'], true);
+        $pruning = $active && $status['phase'] === 'completed';
+
+        return [
+            'status' => $status,
+            'unfinished' => $unfinished,
+            'show' => $hasMedia || $unfinished || $pruning || $this->migrationPlan !== null
+                || ($status !== null && $status['phase'] === 'completed' && $status['pruned_at'] === null),
+            'has_media' => $hasMedia,
+            'to' => $to,
+            'target_ready' => $targetReady,
+            'target_hint' => $managedBy === MediaStorage::SETTINGS
+                ? 'Save complete bucket settings above first; the move uses the saved values.'
+                : 'Set the MEDIA_S3_* values in the server environment while MEDIA_DISK_DRIVER is still local, and restart KomaEngine. See docs/storage.md.',
+            'sync_queue' => $this->queueRunsInRequest(),
+            'worker' => $worker,
+            'worker_mode' => match (true) {
+                config('koma.runtime') === 'docker-compose' => 'docker',
+                (bool) config('koma.queue.via_scheduler') => 'scheduler',
+                default => 'separate',
+            },
+            'instructions' => $this->switchSteps($status),
+            'pruning' => $pruning,
+            'poll' => $active || ($waited !== null && $worker !== true && $waited < 120),
+        ];
+    }
+
+    /**
+     * The command's steps for an environment-managed switch, with Finish
+     * here as the last.
+     *
+     * @param  array<string, mixed>|null  $status
+     * @return list<string>
+     */
+    protected function switchSteps(?array $status): array
+    {
+        $state = $status !== null && $status['waiting_for_switch'] ? MediaMigrationState::current() : null;
+        if ($state === null) {
+            return [];
+        }
+
+        $steps = app(MediaMigrator::class)->switchInstructions($state);
+        $steps[array_key_last($steps)] = '3. Choose Finish below, or run php artisan koma:media:migrate --finish.';
+
+        return $steps;
+    }
+
+    /**
+     * The environment's bucket, as Settings may show it: where it is, and
+     * only whether each credential is set.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, string>
+     */
+    protected function environmentRows(array $config): array
+    {
+        $where = MediaStorage::describeBucket($config);
+
+        return [
+            'Bucket' => $where['bucket'],
+            'Endpoint' => $where['endpoint'],
+            'Region' => $where['region'],
+            'Prefix' => $where['prefix'] === '' ? 'None (the whole bucket)' : $where['prefix'],
+            'Path-style addressing' => ($config['use_path_style_endpoint'] ?? false) ? 'On' : 'Off',
+            'Access key ID' => filled($config['credentials']['key'] ?? null) ? 'Set' : 'Not set',
+            'Secret access key' => filled($config['credentials']['secret'] ?? null) ? 'Set' : 'Not set',
         ];
     }
 }

@@ -30,6 +30,7 @@ required_variables=(
     KOMA_TRIVY_IMAGE
     KOMA_GITLEAKS_IMAGE
     KOMA_ACTIONLINT_IMAGE
+    KOMA_VERSITYGW_IMAGE
 )
 
 for variable in "${required_variables[@]}"; do

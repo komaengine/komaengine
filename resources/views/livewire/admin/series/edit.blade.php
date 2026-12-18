@@ -329,8 +329,8 @@
                             :style="`object-position: ${cropX * 100}% ${cropY * 100}%; transform: scale(${cropZoom}); transform-origin: ${cropX * 100}% ${cropY * 100}%`"
                             alt="Cover crop preview"
                         >
-                    @elseif ($series?->coverUrl())
-                        <img src="{{ $series->coverUrl() }}" class="h-full w-full object-cover" alt="{{ $series->title }} cover">
+                    @elseif ($series?->coverUrl(cdn: false))
+                        <img src="{{ $series->coverUrl(cdn: false) }}" class="h-full w-full object-cover" alt="{{ $series->title }} cover">
                     @else
                         {{ $series?->monogram() ?? 'KE' }}
                     @endif

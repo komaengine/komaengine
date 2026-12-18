@@ -19,7 +19,8 @@ $user = User::query()->where('email', 'process-owner@koma.test')->firstOrFail();
 $series = Series::query()->where('slug', 'recovery-fixture')->firstOrFail();
 $chapter = $series->chapters()->where('number', 1)->firstOrFail();
 $page = Page::query()->where('chapter_id', $chapter->id)->where('sort_order', 1)->firstOrFail();
-$media = Storage::disk('media')->path('recovery/reader.txt');
+$mediaDisk = Storage::disk('media');
+$media = $mediaDisk->exists('recovery/reader.txt') ? $mediaDisk->get('recovery/reader.txt') : null;
 $privateInput = storage_path('app/private/recovery/input.txt');
 
 $checks = [
@@ -30,9 +31,9 @@ $checks = [
     'chapter title' => $chapter->title === 'Recovered chapter',
     'chapter status' => $chapter->status === Chapter::STATUS_PUBLISHED,
     'page path' => $page->image_path === 'recovery/reader.txt',
-    'protected media path' => is_file($media),
+    'protected media path' => is_string($media),
     'private input path' => is_file($privateInput),
-    'protected media content' => is_file($media) && file_get_contents($media) === 'reader-media',
+    'protected media content' => $media === 'reader-media',
     'private input content' => is_file($privateInput) && file_get_contents($privateInput) === 'private-media',
 ];
 $missing = array_keys(array_filter($checks, static fn (bool $passed): bool => ! $passed));
@@ -52,7 +53,7 @@ echo json_encode([
         'page' => $page->image_path,
     ],
     'migrations' => DB::table('migrations')->orderBy('id')->pluck('migration')->all(),
-    'media_sha256' => hash_file('sha256', $media),
+    'media_sha256' => hash('sha256', $media),
     'private_input_sha256' => hash_file('sha256', $privateInput),
     'app_key_sha256' => hash('sha256', (string) config('app.key')),
 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES).PHP_EOL;

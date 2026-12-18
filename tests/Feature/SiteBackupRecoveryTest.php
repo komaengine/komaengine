@@ -1144,3 +1144,70 @@ test('inspects a verified MySQL backup through the same guarded target boundary'
         ->and($plan->databaseTarget?->database)->toBe('restored_mysql')
         ->and(File::exists($target))->toBeFalse();
 });
+
+test('a MariaDB backup restores its media into an empty bucket prefix and binds the loaded database to the new marker', function () {
+    $destination = $this->recoveryRoot.'/mariadb-bucket';
+    $backup = recoveryMariaDbCreator(
+        $this->maintenance,
+        recoveryMariaDbConnection('db-password-'.bin2hex(random_bytes(6))),
+        new MySqlSiteBackupDumper([recoveryDumpClient($this->recoveryRoot)]),
+    )->create($destination, $this->secretBundle);
+    $mediaCredentials = $this->recoveryRoot.'/media-target.env';
+    File::put($mediaCredentials, "MEDIA_S3_BUCKET=koma-restore\nMEDIA_S3_REGION=auto\nMEDIA_S3_ENDPOINT=https://restore.example.test\n"
+        ."MEDIA_S3_ACCESS_KEY_ID=koma-test-key\nMEDIA_S3_SECRET_ACCESS_KEY=koma-test-secret\nMEDIA_S3_PREFIX=restored\n");
+    chmod($mediaCredentials, 0600);
+    $bucket = new Tests\Support\FakeBucket;
+    $restorer = new class(app(SiteBackupVerifier::class), new MySqlSiteBackupRestorer([recoveryRestoreClient($this->recoveryRoot)]), $bucket) extends SiteBackupRestorer
+    {
+        public function __construct(SiteBackupVerifier $verifier, MySqlSiteBackupRestorer $mySql, private readonly Tests\Support\FakeBucket $bucket)
+        {
+            parent::__construct($verifier, $mySql);
+        }
+
+        protected function mediaBucket(App\Recovery\BucketMediaTarget $target): League\Flysystem\FilesystemOperator
+        {
+            return $target->disk(['handler' => $this->bucket->handler()]);
+        }
+    };
+    $arguments = $this->recoveryRoot.'/bucket-client-arguments.txt';
+    putenv('KOMA_RECOVERY_TEST_IMPORT_PATH='.$this->recoveryRoot.'/bucket-import.sql');
+    putenv('KOMA_RECOVERY_TEST_ARGS_PATH='.$arguments);
+
+    try {
+        $restorer->restore($backup->path, $this->recoveryRoot.'/mariadb-bucket-target', true, recoveryRestoreCredentials($this->recoveryRoot), 'restored_koma', 'bucket', $mediaCredentials);
+    } finally {
+        putenv('KOMA_RECOVERY_TEST_IMPORT_PATH');
+        putenv('KOMA_RECOVERY_TEST_ARGS_PATH');
+    }
+
+    $binding = json_decode($bucket->objects['restored/.koma/site.json'], true)['binding'];
+    expect($bucket->objects['restored/series/cover.txt'])->toBe('public media fixture')
+        ->and(File::exists($this->recoveryRoot.'/mariadb-bucket-target/storage/app/media/series/cover.txt'))->toBeFalse()
+        ->and(File::get($arguments))->toContain("--execute=DELETE FROM `settings` WHERE `key` IN ('media_s3_bucket', 'media_s3_region', 'media_s3_endpoint', "
+            ."'media_s3_access_key_id', 'media_s3_secret_access_key', 'media_s3_path_style', 'media_s3_prefix', 'media_s3_provider'); "
+            ."INSERT INTO `settings` (`key`, `value`, `created_at`, `updated_at`) VALUES ('media_storage_binding', '\"{$binding}\"'")
+        ->and(File::get($arguments))->toContain("('media_disk', '\"s3\"'");
+});
+
+test('a local MariaDB restore removes a media binding and bucket settings only where the restored database has a settings table', function () {
+    $dump = $this->recoveryRoot.'/database.sql';
+    File::put($dump, "-- MariaDB dump\n");
+
+    foreach (['1', '0'] as $tables) {
+        $arguments = $this->recoveryRoot."/bind-{$tables}.txt";
+        putenv('KOMA_RECOVERY_TEST_ARGS_PATH='.$arguments);
+        try {
+            $restorer = new MySqlSiteBackupRestorer([recoveryRestoreClient($this->recoveryRoot, $tables)]);
+            $restorer->bindMedia($restorer->target('mariadb', $dump, recoveryRestoreCredentials($this->recoveryRoot), 'restored_koma'), 'settings', null);
+        } finally {
+            putenv('KOMA_RECOVERY_TEST_ARGS_PATH');
+        }
+
+        expect(str_contains(File::get($arguments), "--execute=DELETE FROM `settings` WHERE `key` IN ('media_storage_binding', 'media_s3_bucket',"))->toBe($tables === '1')
+            ->and(str_contains(File::get($arguments), "UPDATE `settings` SET `value` = '\"local\"'"))->toBe($tables === '1')
+            ->and(str_contains(File::get($arguments), "WHERE `key` = 'media_disk' AND `value` <> '\"local\"'"))->toBe($tables === '1');
+    }
+
+    expect(fn () => $restorer->bindMedia($restorer->target('mariadb', $dump, recoveryRestoreCredentials($this->recoveryRoot), 'restored_koma'), 'settings`; drop', null))
+        ->toThrow(SiteBackupException::class, 'media binding is invalid');
+});

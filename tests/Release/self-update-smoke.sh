@@ -3,7 +3,7 @@
 # One-click core updates end to end on a flat-file install (C4, C5, T1),
 # offline:
 #
-#   tests/Release/self-update-smoke.sh [--sqlite|--mariadb]
+#   tests/Release/self-update-smoke.sh [--sqlite|--mariadb|--bucket]
 #
 # (both databases, SQLite first, without an option). Builds the release ZIP
 # of KOMA_TEST_SOURCE_COMMIT (version X.Y.Z), of a successor that only
@@ -29,17 +29,30 @@
 #
 # After each, the version, the data, the uploaded file, the extra plugin
 # folder, `.env`, and maintenance are checked, and the site must answer.
-# The network, containers, volumes, and images are removed.
+#
+# --bucket runs cases 1 and 2 on SQLite with the site's media in a bucket on
+# a throwaway S3 test server (KOMA_VERSITYGW_IMAGE) instead of a local
+# file: the update's finish steps (koma:media:protect and the operational
+# doctor's bucket check) must pass, and every object's SHA-256, the prefix's
+# marker, and the database's binding must be the same after the update and
+# after the rollback, with nothing written to storage/app/media; a page is
+# served from the bucket afterwards. The pre-update snapshot stays the
+# database alone: the updater never copies or moves bucket media.
+#
+# The network, containers, volumes, and images are removed. Each carries the
+# label io.komaengine.release-check=core-update-<run>.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DATABASES=(sqlite mariadb)
+MEDIA=local
 case "${1:-}" in
     '') ;;
     --sqlite) DATABASES=(sqlite) ;;
     --mariadb) DATABASES=(mariadb) ;;
-    *) printf 'Usage: %s [--sqlite|--mariadb]\n' "$0" >&2; exit 2 ;;
+    --bucket) DATABASES=(sqlite); MEDIA=bucket ;;
+    *) printf 'Usage: %s [--sqlite|--mariadb|--bucket]\n' "$0" >&2; exit 2 ;;
 esac
 OUTPUT_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/koma-core-update.XXXXXX")"
 SOURCE_COMMIT="${KOMA_TEST_SOURCE_COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
@@ -53,6 +66,20 @@ DATABASE="koma-core-update-db-$RUN"
 BUILD_CACHE="koma-core-update-cache-$RUN"
 MARIADB_IMAGE="$(sed -n 's/^ *image: \(mariadb:[^ ]*\)$/\1/p' "$ROOT/docker-compose.yml" | head -n 1)"
 DB_PASSWORD="koma-update-db-$RUN"
+LABEL="io.komaengine.release-check=core-update-$RUN"
+# --bucket: the S3 test server and the key made for the run, which reach
+# containers by variable name only.
+S3="koma-core-update-s3-$RUN"
+MEDIA_ENV=(--env MEDIA_DISK_DRIVER=local)
+if [[ "$MEDIA" == bucket ]]; then
+    . "$ROOT/scripts/release/image-lock.env"
+    export MEDIA_S3_ACCESS_KEY_ID="koma-update-$(openssl rand -hex 8)"
+    export MEDIA_S3_SECRET_ACCESS_KEY="$(openssl rand -hex 20)"
+    export ROOT_ACCESS_KEY="$MEDIA_S3_ACCESS_KEY_ID" ROOT_SECRET_KEY="$MEDIA_S3_SECRET_ACCESS_KEY"
+    MEDIA_ENV=(--env MEDIA_DISK_DRIVER=s3 --env "MEDIA_S3_BUCKET=koma-update-$RUN" --env MEDIA_S3_REGION=us-east-1
+        --env MEDIA_S3_ENDPOINT=http://s3:7070 --env MEDIA_S3_ACCESS_KEY_ID --env MEDIA_S3_SECRET_ACCESS_KEY
+        --env MEDIA_S3_PATH_STYLE=true --env MEDIA_S3_PREFIX=update-smoke --env MEDIA_S3_ALLOW_HTTP=true)
+fi
 
 if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
     || [[ "$(git -C "$ROOT" rev-parse --verify "${SOURCE_COMMIT}^{commit}" 2>/dev/null)" != "$SOURCE_COMMIT" ]]; then
@@ -62,10 +89,10 @@ fi
 
 cleanup() {
     # -v: MariaDB's data is an anonymous volume, removed with its container.
-    docker rm -f -v "$FEED" "$DATABASE" >/dev/null 2>&1 || true
+    docker rm -f -v "$FEED" "$DATABASE" "$S3" >/dev/null 2>&1 || true
     docker network rm "$NETWORK" >/dev/null 2>&1 || true
     # Files the containers wrote as root, removed while the image is there.
-    docker run --rm --volume "$OUTPUT_ROOT:/output" "$BUILDER_IMAGE" sh -c 'rm -rf /output/* /output/.[!.]*' >/dev/null 2>&1 || true
+    docker run --rm --label "$LABEL" --volume "$OUTPUT_ROOT:/output" "$BUILDER_IMAGE" sh -c 'rm -rf /output/* /output/.[!.]*' >/dev/null 2>&1 || true
     docker image rm "$BUILDER_IMAGE" >/dev/null 2>&1 || true
     docker volume rm "$BUILD_CACHE" >/dev/null 2>&1 || true
     rm -rf "$OUTPUT_ROOT"
@@ -144,13 +171,16 @@ FOURTH_COMMIT="$(commit "Fixture successor $TAMPERED_VERSION")"
 
 docker build --quiet \
     --file "$ROOT/tests/Release/flatfile-builder.Dockerfile" \
+    --label "$LABEL" \
     --tag "$BUILDER_IMAGE" \
     "$ROOT" >/dev/null
+docker volume create --label "$LABEL" "$BUILD_CACHE" >/dev/null
 
 build() {
     local repo="$1" commit="$2" output="$3"
     mkdir -p "$output"
     docker run --rm \
+        --label "$LABEL" \
         --env KOMA_SOURCE_REF="$commit" \
         --env GIT_CONFIG_COUNT=1 \
         --env GIT_CONFIG_KEY_0=safe.directory \
@@ -169,17 +199,22 @@ reported() { sed -n "s/^$1=//p" "$2.log" | tail -n 1; }
 build "$ROOT" "$SOURCE_COMMIT" "$OUTPUT_ROOT/base"
 build "$SUCCESSOR_REPO" "$GOOD_COMMIT" "$OUTPUT_ROOT/good"
 build "$SUCCESSOR_REPO" "$BAD_COMMIT" "$OUTPUT_ROOT/bad"
-build "$SUCCESSOR_REPO" "$CRASH_COMMIT" "$OUTPUT_ROOT/crash"
-build "$SUCCESSOR_REPO" "$FOURTH_COMMIT" "$OUTPUT_ROOT/fourth"
 base_directory="$OUTPUT_ROOT/base/$(basename "$(reported DIRECTORY "$OUTPUT_ROOT/base")")"
 good_zip="$OUTPUT_ROOT/good/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/good")")"
 bad_zip="$OUTPUT_ROOT/bad/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/bad")")"
-crash_zip="$OUTPUT_ROOT/crash/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/crash")")"
-fourth_zip="$OUTPUT_ROOT/fourth/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/fourth")")"
-[[ -d "$base_directory" && -f "$good_zip" && -f "$bad_zip" && -f "$crash_zip" && -f "$fourth_zip" ]] \
+[[ -d "$base_directory" && -f "$good_zip" && -f "$bad_zip" ]] \
     || { echo "The builds did not report their outputs." >&2; exit 1; }
-printf 'core-update: built %s, %s, %s (its migration fails), %s (it cannot start), and %s\n' \
-    "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION" "$CRASH_VERSION" "$TAMPERED_VERSION"
+if [[ "$MEDIA" == local ]]; then
+    build "$SUCCESSOR_REPO" "$CRASH_COMMIT" "$OUTPUT_ROOT/crash"
+    build "$SUCCESSOR_REPO" "$FOURTH_COMMIT" "$OUTPUT_ROOT/fourth"
+    crash_zip="$OUTPUT_ROOT/crash/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/crash")")"
+    fourth_zip="$OUTPUT_ROOT/fourth/$(basename "$(reported ARCHIVE "$OUTPUT_ROOT/fourth")")"
+    [[ -f "$crash_zip" && -f "$fourth_zip" ]] || { echo "The builds did not report their outputs." >&2; exit 1; }
+    printf 'core-update: built %s, %s, %s (its migration fails), %s (it cannot start), and %s\n' \
+        "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION" "$CRASH_VERSION" "$TAMPERED_VERSION"
+else
+    printf 'core-update: built %s, %s, and %s (its migration fails)\n' "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION"
+fi
 
 # The signed feed, served as komaengine.com with a throwaway CA and key.
 SITE="$OUTPUT_ROOT/feed/site"
@@ -198,12 +233,15 @@ rm -f "$TLS/ca.key"
 chmod 644 "$TLS/site.pem" "$TLS/site.key" "$TLS/ca.pem"
 "$ROOT/scripts/release/koma-sign.sh" keygen "$KEYS/update.key" > "$OUTPUT_ROOT/feed/keygen.txt"
 TEST_KEY="$(sed -n 's/^key_id: //p' "$OUTPUT_ROOT/feed/keygen.txt"):$(sed -n 's/^public_key: //p' "$OUTPUT_ROOT/feed/keygen.txt")"
-cp "$good_zip" "$bad_zip" "$crash_zip" "$SITE/downloads/"
+cp "$good_zip" "$bad_zip" "$SITE/downloads/"
 # Case 4's package: a copy of Z+4's release ZIP whose bytes are changed
 # once its manifest is signed; case 5's: an unchanged copy.
 TAMPERED_ZIP="$SITE/downloads/komaengine-20991231-000000.zip"
 EXPIRED_ZIP="$SITE/downloads/komaengine-20991231-000100.zip"
-cp "$fourth_zip" "$EXPIRED_ZIP"
+if [[ "$MEDIA" == local ]]; then
+    cp "$crash_zip" "$SITE/downloads/"
+    cp "$fourth_zip" "$EXPIRED_ZIP"
+fi
 
 publish() {
     local zip="$1" version="$2" min_from="$3" serial="$4" generated=()
@@ -216,11 +254,24 @@ publish() {
     chmod -R a+rX "$SITE"
 }
 
-docker network create "$NETWORK" >/dev/null
-docker run --detach --name "$FEED" --network "$NETWORK" --network-alias komaengine.com \
+docker network create --label "$LABEL" "$NETWORK" >/dev/null
+docker run --detach --name "$FEED" --network "$NETWORK" --network-alias komaengine.com --label "$LABEL" \
     --volume "$SITE:/site:ro" --volume "$TLS:/ca:ro" \
     --volume "$ROOT/tests/Browser/support/directory-server.php:/support/directory-server.php:ro" \
     "$BUILDER_IMAGE" php /support/directory-server.php >/dev/null
+
+if [[ "$MEDIA" == bucket ]]; then
+    docker run --detach --name "$S3" --network "$NETWORK" --network-alias s3 --label "$LABEL" --tmpfs /data \
+        --env ROOT_ACCESS_KEY --env ROOT_SECRET_KEY "$KOMA_VERSITYGW_IMAGE" --port :7070 --quiet posix /data >/dev/null
+    docker run --rm --network "$NETWORK" --label "$LABEL" "$BUILDER_IMAGE" php -r '
+        for ($i = 0; $i < 120; $i++) {
+            if (@fsockopen("s3", 7070, $code, $message, 1)) {
+                exit(0);
+            }
+            usleep(250000);
+        }
+        exit(1);' || { docker logs --tail 5 "$S3" >&2 || true; echo 'The S3 test server did not start.' >&2; exit 1; }
+fi
 
 # Runs one script in a fresh container on the smoke's network, as cron would
 # run the site: every command starts from the site's path, never from a
@@ -234,6 +285,7 @@ site() {
     fi
     docker run --rm \
         --network "$NETWORK" \
+        --label "$LABEL" \
         --env APP_ENV=staging \
         --env APP_DEBUG=false \
         --env "APP_KEY=$APP_KEY_VALUE" \
@@ -245,7 +297,8 @@ site() {
         --env INSTALLER_ENVIRONMENT_MODE=process \
         --env INSTALLER_WRITE_ENV=false \
         --env INSTALLER_WRITE_ROBOTS=false \
-        --env MEDIA_DISK_DRIVER=local \
+        "${MEDIA_ENV[@]}" \
+        --env "KOMA_MEDIA=$MEDIA" \
         --env "KOMA_TRUST_TEST_KEYS=$TEST_KEY" \
         --env "KOMA_APP_ROOT=/output/sites-$db/komaengine" \
         --env "KOMA_DB=$db" \
@@ -269,13 +322,36 @@ site() {
             # For a new version that cannot start: tolerate the failing run,
             # and read the phase without booting the framework.
             raw_phase() { php /workspace/tests/Release/support/update-phase.php "$APP"; }
+            bucket() { (cd "$APP" && php /workspace/tests/Release/support/bucket-media.php "$@"); }
+            # The uploaded media: a local file, or every object in the bucket
+            # as it was before the update, served by the site, and nothing in
+            # storage/app/media.
+            media_intact() {
+                if [[ "$KOMA_MEDIA" == local ]]; then
+                    [[ "$(cat "$APP/storage/app/media/smoke/cover.txt")" == "an uploaded cover" ]]
+                    return
+                fi
+                bucket objects > "/output/bucket-now-$KOMA_DB.json"
+                php -r '"'"'$before = json_decode(file_get_contents($argv[1]), true); $now = json_decode(file_get_contents($argv[2]), true);
+                    exit($before === $now && $now["count"] > 0 && preg_match("/\A[a-f0-9]{32}\z/", (string) $now["binding"]) === 1 && $now["marker"] === $now["binding"] ? 0 : 1);'"'"' \
+                    "/output/bucket-before-$KOMA_DB.json" "/output/bucket-now-$KOMA_DB.json" \
+                    || { echo "The bucket media changed." >&2; exit 1; }
+                [[ -z "$(find "$APP/storage/app/media" -type f 2>/dev/null)" ]] || { echo "Media was written to storage/app/media." >&2; exit 1; }
+                php -r '"'"'$seed = json_decode(file_get_contents($argv[1]), true); $objects = json_decode(file_get_contents($argv[2]), true)["objects"];
+                    $body = @file_get_contents("http://127.0.0.1:8099".$seed["page_url"]);
+                    exit(is_string($body) && hash("sha256", $body) === $objects[$seed["page_key"]] ? 0 : 1);'"'"' \
+                    "/output/bucket-seed-$KOMA_DB.json" "/output/bucket-now-$KOMA_DB.json" \
+                    || { echo "The site did not serve a page from the bucket." >&2; exit 1; }
+            }
+            media_name() { [[ "$KOMA_MEDIA" == local ]] && printf "the uploaded file" || printf "the bucket media (objects, marker, binding)"; }
             # After each case: the files the operator added, the upload, and maintenance.
             intact() {
                 [[ "$(stat -c %a "$APP/.env")" == 600 && "$(cat "$APP/public/robots.txt")" == "User-agent: *" ]]
                 [[ "$(cat "$APP/.user.ini")" == "memory_limit=512M" && -f "$APP/plugins/smoke-extra/notes.txt" ]]
-                [[ "$(cat "$APP/storage/app/media/smoke/cover.txt")" == "an uploaded cover" && ! -e "$APP/storage/framework/down" ]]
+                media_intact
+                [[ ! -e "$APP/storage/framework/down" ]]
                 [[ "$(tr -d "\n" < "$APP/VERSION")" == "$1" ]]
-                printf "core-update: [%s] %s runs; .env (0600), robots.txt, .user.ini, the extra plugin, and the uploaded file are intact; maintenance is off\n" "$KOMA_DB" "$1"
+                printf "core-update: [%s] %s runs; .env (0600), robots.txt, .user.ini, the extra plugin, and %s are intact; maintenance is off\n" "$KOMA_DB" "$1" "$(media_name)"
             }
             crash_tick() {
                 local code=0
@@ -295,7 +371,7 @@ flow() {
     cp -R "$base_directory" "$OUTPUT_ROOT/sites-$db/komaengine"
 
     if [[ "$db" == mariadb ]]; then
-        docker run --detach --name "$DATABASE" --network "$NETWORK" --network-alias db \
+        docker run --detach --name "$DATABASE" --network "$NETWORK" --network-alias db --label "$LABEL" \
             --env MARIADB_DATABASE=komaengine --env MARIADB_USER=koma --env "MARIADB_PASSWORD=$DB_PASSWORD" \
             --env "MARIADB_ROOT_PASSWORD=root-$DB_PASSWORD" "$MARIADB_IMAGE" >/dev/null
         for _ in $(seq 1 60); do
@@ -306,14 +382,26 @@ flow() {
 
     publish "$good_zip" "$GOOD_VERSION" "$FROM_VERSION" 1
     site "$db" '
-        mkdir -p "$APP/database" "$APP/plugins/smoke-extra" "$APP/storage/app/media/smoke"
+        mkdir -p "$APP/database" "$APP/plugins/smoke-extra"
         [[ "$KOMA_DB" == sqlite ]] && touch "$APP/database/database.sqlite"
         touch "$APP/.env" && chmod 600 "$APP/.env"
+        [[ "$KOMA_MEDIA" == local ]] || bucket bucket >/dev/null
         (cd "$APP" && php /workspace/tests/Release/support/install-database.php >/dev/null)
         printf "User-agent: *\n" > "$APP/public/robots.txt"
         printf "memory_limit=512M\n" > "$APP/.user.ini"
         printf "kept by the operator\n" > "$APP/plugins/smoke-extra/notes.txt"
-        printf "an uploaded cover\n" > "$APP/storage/app/media/smoke/cover.txt"
+        if [[ "$KOMA_MEDIA" == local ]]; then
+            mkdir -p "$APP/storage/app/media/smoke"
+            printf "an uploaded cover\n" > "$APP/storage/app/media/smoke/cover.txt"
+        else
+            # The first full check claims the empty prefix; then a chapter of pages.
+            art koma:doctor --mode=operational --json >/dev/null
+            bucket seed 6 64 > "/output/bucket-seed-$KOMA_DB.json"
+            bucket objects > "/output/bucket-before-$KOMA_DB.json"
+            printf "core-update: [%s] media in the bucket: %s objects, marker and binding %s\n" "$KOMA_DB" \
+                "$(php -r '"'"'echo json_decode(file_get_contents($argv[1]), true)["count"];'"'"' "/output/bucket-before-$KOMA_DB.json")" \
+                "$(php -r '"'"'echo json_decode(file_get_contents($argv[1]), true)["binding"];'"'"' "/output/bucket-before-$KOMA_DB.json")"
+        fi
         for i in $(seq 1 50); do [[ "$(serves)" == *200* ]] && break; sleep 0.2; done
         printf "core-update: [%s] before the update the site answers %s\n" "$KOMA_DB" "$(serves)"
 
@@ -324,9 +412,10 @@ flow() {
         check done "$KOMA_GOOD"
         check same-data "/output/before-good-$KOMA_DB.json"
         [[ "$(cat "$APP/public/robots.txt")" == "User-agent: *" && "$(cat "$APP/.user.ini")" == "memory_limit=512M" ]]
-        [[ -f "$APP/plugins/smoke-extra/notes.txt" && "$(cat "$APP/storage/app/media/smoke/cover.txt")" == "an uploaded cover" ]]
+        [[ -f "$APP/plugins/smoke-extra/notes.txt" ]]
+        media_intact
         [[ "$(stat -c %a "$APP/.env")" == 600 && -L "$APP/public/storage" ]]
-        printf "core-update: [%s] .env (0600), robots.txt, .user.ini, the extra plugin folder, and the uploaded file are intact; public/storage is linked\n" "$KOMA_DB"
+        printf "core-update: [%s] .env (0600), robots.txt, .user.ini, the extra plugin folder, and %s are intact; public/storage is linked\n" "$KOMA_DB" "$(media_name)"
         [[ "$(serves)" == *200* ]] || { echo "The site does not answer after the update." >&2; exit 1; }
         printf "core-update: [%s] after the update the site answers %s\n" "$KOMA_DB" "$(serves)"
     '
@@ -348,6 +437,9 @@ flow() {
     [[ -d "$OUTPUT_ROOT/sites-$db/komaengine.failed-$BAD_VERSION" && -d "$OUTPUT_ROOT/sites-$db/komaengine.previous-$FROM_VERSION" ]]
     printf 'core-update: [%s] %s runs again; %s is kept as komaengine.failed-%s and %s as komaengine.previous-%s\n' \
         "$db" "$GOOD_VERSION" "$BAD_VERSION" "$BAD_VERSION" "$FROM_VERSION" "$FROM_VERSION"
+    # A bucket site stops here: the update and the rollback are what could
+    # touch its media.
+    [[ "$MEDIA" == local ]] || return 0
 
     publish "$crash_zip" "$CRASH_VERSION" "$GOOD_VERSION" 3
     site "$db" '
@@ -405,5 +497,10 @@ for db in "${DATABASES[@]}"; do
     flow "$db"
 done
 
-printf 'Self-update smoke passed on %s: %s → %s; %s rolled back; %s, which cannot start, rolled back by the boot guard; %s, changed after signing, refused; and an expired manifest refused.\n' \
-    "${DATABASES[*]}" "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION" "$CRASH_VERSION" "$TAMPERED_VERSION"
+if [[ "$MEDIA" == bucket ]]; then
+    printf 'Self-update smoke passed on %s with media in a bucket: %s → %s and %s rolled back, with every object, the marker, and the binding unchanged.\n' \
+        "${DATABASES[*]}" "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION"
+else
+    printf 'Self-update smoke passed on %s: %s → %s; %s rolled back; %s, which cannot start, rolled back by the boot guard; %s, changed after signing, refused; and an expired manifest refused.\n' \
+        "${DATABASES[*]}" "$FROM_VERSION" "$GOOD_VERSION" "$BAD_VERSION" "$CRASH_VERSION" "$TAMPERED_VERSION"
+fi

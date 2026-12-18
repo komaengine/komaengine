@@ -90,7 +90,7 @@ while IFS=$'\t' read -r type mode size digest relative target; do
             ;;
         # Only the published operator and developer references ship. Any other
         # document under docs/ stays in the repository.
-        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md)
+        docs/install/*|docs/schema/*|docs/bulk-upload-api.md|docs/image-processing.md|docs/koma-archive-v1.md|docs/koma-archive-v2.md|docs/koma-site-backup-v1.md|docs/OPERATIONS_RECOVERY_POLICY.md|docs/plugin-development.md|docs/premium-chapters.md|docs/storage.md|docs/SUPPLY_CHAIN.md|docs/theme-development.md)
             ;;
         docs/*)
             continue
@@ -129,11 +129,18 @@ mkdir -p \
 echo "==> Installing production PHP dependencies in isolated staging"
 (
     cd "$STAGE"
-    $COMPOSER_BIN install --no-dev --no-scripts --no-interaction --prefer-dist --optimize-autoloader
+    $COMPOSER_BIN install --no-dev --no-scripts --no-interaction --prefer-dist --no-autoloader
 )
 # The checker comes from this build script's checkout, so older source refs
 # are held to the same rule.
 "$PHP_BIN" "$ROOT/scripts/release/assert-dist-vendor.php" "$STAGE/vendor"
+# With --no-scripts the AWS SDK's own service trim never runs, so this does
+# the same before the class map is written. Without the SDK it does nothing.
+"$PHP_BIN" "$ROOT/scripts/release/trim-aws-sdk.php" "$STAGE/vendor"
+(
+    cd "$STAGE"
+    $COMPOSER_BIN dump-autoload --no-dev --no-scripts --no-interaction --optimize
+)
 
 echo "==> Building front-end assets in isolated staging"
 (

@@ -37,8 +37,9 @@ Page::query()->create([
     'file_size' => 12,
 ]);
 
-$media = Storage::disk('media')->path('recovery');
-File::ensureDirectoryExists($media);
-File::put($media.'/reader.txt', 'reader-media');
+// Through the disk API, so the fixture works on any media driver.
+if (! Storage::disk('media')->put('recovery/reader.txt', 'reader-media')) {
+    throw new RuntimeException('The recovery fixture media could not be written.');
+}
 File::ensureDirectoryExists(storage_path('app/private/recovery'));
 File::put(storage_path('app/private/recovery/input.txt'), 'private-media');

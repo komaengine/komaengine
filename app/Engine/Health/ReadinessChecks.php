@@ -8,6 +8,9 @@ use App\Engine\Settings\SettingsSchema;
 use App\Engine\Themes\ThemeManager;
 use App\Engine\Trust\SignedDocument;
 use App\Install\InstalledState;
+use App\Media\MediaStorage;
+use App\Media\MediaStorageStatus;
+use App\Media\Migration\MediaMigrationState;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -21,20 +24,30 @@ final class ReadinessChecks
 {
     public const MODES = ['bootstrap', 'operational'];
 
+    /** The last bucket check, when media is not on the local disk. */
+    private ?MediaStorageStatus $mediaStatus = null;
+
     public function __construct(
         private readonly InstalledState $installedState,
         private readonly PluginManager $plugins,
         private readonly Settings $settings,
         private readonly SignedDocument $signedDocuments,
+        private readonly MediaStorage $media,
     ) {}
 
     /**
      * Warnings never make a site unready; they name something the operator
      * should change.
      *
+     * `media_driver` means "media storage is configured and answers". The
+     * local disk passes as before. A bucket gets MediaStorage's full check in
+     * operational mode and its quick check in bootstrap mode, which the
+     * container healthcheck runs every few seconds; Health may reuse a
+     * recent full check ($cachedMediaCheck).
+     *
      * @return array{mode: string, ready: bool, checks: array<string, bool>, pending?: list<string>, warnings?: list<string>}
      */
-    public function run(string $mode): array
+    public function run(string $mode, bool $cachedMediaCheck = false): array
     {
         $installed = $this->installedState->installed();
         // Before the web installer runs, a flat-file site has a reachable but
@@ -43,7 +56,7 @@ final class ReadinessChecks
 
         $checks = [
             'app_key' => $this->validApplicationKey(),
-            'media_driver' => config('filesystems.disks.media.driver') === 'local',
+            'media_driver' => $this->mediaStorageReady($mode, $cachedMediaCheck),
             'database' => $this->databaseReady(),
             'migrations' => $migrationsPending || $this->migrationsReady(),
             'runtime_paths' => $this->runtimePathsReady(),
@@ -67,7 +80,7 @@ final class ReadinessChecks
             $result['pending'] = ['migrations'];
         }
 
-        $warnings = $this->warnings();
+        $warnings = [...$this->warnings(), ...($this->mediaStatus?->warningMessages() ?? [])];
 
         if ($mode === 'operational' && ! $this->signedDocuments->available()) {
             $warnings[] = 'One-click updates and the directory need the PHP sodium extension.';
@@ -75,6 +88,10 @@ final class ReadinessChecks
 
         if ($mode === 'operational') {
             array_push($warnings, ...$this->installedExtensionWarnings());
+
+            if (($migration = $this->mediaMigrationWarning()) !== null) {
+                $warnings[] = $migration;
+            }
         }
 
         if ($warnings !== []) {
@@ -82,6 +99,92 @@ final class ReadinessChecks
         }
 
         return $result;
+    }
+
+    /**
+     * An unfinished media migration, and above all one holding the media
+     * write freeze, which pauses every upload and deletion until it ends.
+     */
+    private function mediaMigrationWarning(): ?string
+    {
+        try {
+            $migration = MediaMigrationState::current();
+        } catch (Throwable) {
+            return null;
+        }
+
+        if ($migration === null || $migration->finished()) {
+            return null;
+        }
+
+        $target = MediaStorage::summarize((array) $migration->get('target'));
+        $step = $migration->phase().(is_string($migration->get('error')) ? ', stopped: '.$migration->get('error') : '');
+
+        if (($since = $migration->frozenAt()) !== null) {
+            $next = $migration->phase() === 'switch' && $migration->get('waiting')
+                ? 'Switch MEDIA_DISK_DRIVER, then choose Finish under Settings → Media & Storage or run php artisan koma:media:migrate --finish (or --abort)'
+                : 'Follow it under Settings → Media & Storage; if it stopped, resume it there or with php artisan koma:media:migrate --resume (or --abort before it switches)';
+
+            return 'Media changes (uploads and deletions) have been paused for '.self::age(time() - $since)
+                ." while media moves to {$target} (step: {$step}). {$next}.";
+        }
+
+        return "A media move to {$target} is unfinished (step: {$step}). Follow it under Settings → Media & Storage, or run php artisan koma:media:migrate --resume (or --abort).";
+    }
+
+    private static function age(int $seconds): string
+    {
+        $minutes = intdiv(max(0, $seconds), 60);
+        if ($minutes < 1) {
+            return 'under a minute';
+        }
+        if ($minutes < 120) {
+            return $minutes === 1 ? '1 minute' : "{$minutes} minutes";
+        }
+        $hours = intdiv($minutes, 60);
+
+        return $hours < 48 ? "{$hours} hours" : intdiv($hours, 24).' days';
+    }
+
+    /** The bucket check behind the last run's `media_driver`; null on the local disk. */
+    public function mediaStatus(): ?MediaStorageStatus
+    {
+        return $this->mediaStatus;
+    }
+
+    private function mediaStorageReady(string $mode, bool $cached): bool
+    {
+        $this->mediaStatus = null;
+
+        if ($this->media->isLocal()) {
+            // Settings moved media into a bucket, but MEDIA_S3_* values in the
+            // environment have since taken the choice from Settings, with
+            // MEDIA_DISK_DRIVER=local: the site would read an empty folder.
+            if (MediaStorage::managedBy() === MediaStorage::ENVIRONMENT && $this->settingsChoseBucket()) {
+                $this->mediaStatus = MediaStorageStatus::failed('settings_bucket_ignored');
+
+                return false;
+            }
+
+            return true;
+        }
+
+        try {
+            $this->mediaStatus = $this->media->check(full: $mode === 'operational', cached: $cached);
+        } catch (Throwable) {
+            $this->mediaStatus = MediaStorageStatus::failed('unexpected');
+        }
+
+        return $this->mediaStatus->ready;
+    }
+
+    private function settingsChoseBucket(): bool
+    {
+        try {
+            return $this->settings->get(MediaStorage::DISK_SETTING) === MediaStorage::S3;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /** @return list<string> */
@@ -247,15 +350,16 @@ final class ReadinessChecks
      */
     private function runtimePaths(): array
     {
-        return [
+        return array_values(array_filter([
             storage_path('framework/cache'),
             storage_path('framework/sessions'),
             storage_path('framework/views'),
             storage_path('logs'),
-            storage_path('app/media'),
+            // A bucket site keeps no media here; the bucket check covers it.
+            $this->media->isLocal() ? storage_path('app/media') : null,
             storage_path('app/private'),
             storage_path('app/archive-import-temp'),
             base_path('bootstrap/cache'),
-        ];
+        ]));
     }
 }

@@ -148,6 +148,33 @@ class Settings
         Cache::forget(self::CACHE_KEY);
     }
 
+    /**
+     * Store a value only when the key has none, in one statement, so two
+     * processes racing to set it keep the same one. Returns the stored value.
+     */
+    public function add(string $key, mixed $value): mixed
+    {
+        $this->ensureTableReady();
+        $now = now();
+
+        Setting::query()->insertOrIgnore([
+            'key' => $key,
+            'value' => json_encode($value, JSON_THROW_ON_ERROR),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        Cache::forget(self::CACHE_KEY);
+
+        return $this->get($key);
+    }
+
+    /** Whether the settings table exists, so values can be stored. */
+    public function available(): bool
+    {
+        return $this->tableReady();
+    }
+
     public function forget(string $key): void
     {
         $this->ensureTableReady();

@@ -11,10 +11,10 @@ a download and how the release is produced.
 
 You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 3.0 or newer. Every release is signed by the release workflow running for its
-own tag, so for version `1.3.2`:
+own tag, so for version `1.4.0`:
 
 ```bash
-IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.3.2
+IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.4.0
 ISSUER=https://token.actions.githubusercontent.com
 ```
 
@@ -23,7 +23,7 @@ the release notes when you can, so that what you verify is exactly what you
 pull:
 
 ```bash
-cosign verify ghcr.io/komaengine/komaengine:1.3.2 \
+cosign verify ghcr.io/komaengine/komaengine:1.4.0 \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
 ```
 
@@ -129,11 +129,14 @@ GitHub's OIDC token.
 | Container vulnerability scan | Trivy 0.74.0 |
 | Secret scan | Gitleaks 8.30.1 |
 | Workflow lint | actionlint 1.7.12 |
+| S3 server for bucket tests (test only) | versitygw 1.12.0 (Apache-2.0) |
 
 Each entry is a readable version plus its multi-architecture manifest digest in
 `scripts/release/image-lock.env`. `tests/Release/image-pins-smoke.sh` enforces
 that the Dockerfiles and Compose files match the lock and that no trusted path
 uses a `latest` or other mutable tag; its scanner fails closed on tool errors.
+The S3 test server runs only in `KOMA_TEST_S3=1` test runs and is never part
+of a release.
 
 ## Vulnerability scan gate
 
@@ -156,6 +159,38 @@ locally.
 
 The local run covers the machine's own architecture only, and neither gate
 scans the database, Adminer, or build-stage images.
+
+## PHP dependencies
+
+`composer.lock` fixes every PHP package. Release builds install them from
+dist archives only (`scripts/release/assert-dist-vendor.php`) and run Composer
+with `--no-scripts`. `composer audit --locked --no-dev` must pass in the
+release workflow and in `tests/Release/inspect-artifact.sh`. Because the audit
+lists some advisories days late, each production package is also checked
+against the advisories published in its own GitHub repository before a tag.
+
+From 1.4.0 the ZIP and the image include the Amazon S3 SDK, for optional
+bucket media storage:
+
+| Package | Licence | Advisories published in |
+|---|---|---|
+| `league/flysystem-aws-s3-v3` | MIT | `thephpleague/flysystem` |
+| `aws/aws-sdk-php` | Apache-2.0 | `aws/aws-sdk-php` |
+| `aws/aws-crt-php` | Apache-2.0 | `awslabs/aws-crt-php` |
+| `mtdowling/jmespath.php` | MIT | `jmespath/jmespath.php` |
+| `symfony/filesystem` | MIT | `symfony/symfony` |
+
+The SDK covers every AWS service, and KomaEngine needs only S3. The SDK's own
+Composer script that removes the others cannot run under `--no-scripts`, so
+the flat-file builder and the `Dockerfile` run
+`scripts/release/trim-aws-sdk.php` after installing and before writing the
+class map. It removes the folders the SDK's script would remove for `S3`: it
+keeps the services the SDK never removes (KMS, SSO, SSO OIDC, STS, and
+Sign-In), the shared code and data, and the SDK's `LICENSE` and `NOTICE`.
+`inspect-artifact.sh` fails a ZIP whose SDK is not trimmed, unpacks the ZIP
+with the one-click updater's own extractor and core package limits, and has
+the packaged SDK build a signed S3 request without sending it. The test image
+installs the whole SDK.
 
 ## Updating a pin
 

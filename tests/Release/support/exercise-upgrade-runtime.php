@@ -160,7 +160,9 @@ if (in_array($action, ['damage', 'verify-damage'], true)) {
             DB::table('users')->delete();
             DB::table('settings')->whereIn('key', ['active_theme', 'enabled_plugins', 'installed_at', 'site_title'])->delete();
         });
-        File::put(Storage::disk('media')->path('upgrade/reader.png'), 'damaged-media');
+        if (! Storage::disk('media')->put('upgrade/reader.png', 'damaged-media')) {
+            throw new RuntimeException('The deliberate media damage could not be written.');
+        }
         File::delete(storage_path('app/private/upgrade/input.txt'));
     }
 
@@ -169,7 +171,7 @@ if (in_array($action, ['damage', 'verify-damage'], true)) {
         'series' => DB::table('series')->count(),
         'pages' => DB::table('pages')->count(),
         'private_input_exists' => File::exists(storage_path('app/private/upgrade/input.txt')),
-        'media_sha256' => hash_file('sha256', Storage::disk('media')->path('upgrade/reader.png')),
+        'media_sha256' => hash('sha256', (string) Storage::disk('media')->get('upgrade/reader.png')),
     ];
 
     if ($state['users'] !== 0

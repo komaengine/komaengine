@@ -28,7 +28,9 @@ not need Composer, Node, or Git on the server. You need:
 - **A domain or subdomain** for the site, for example `manga.example.com`.
 - **PHP 8.3, 8.4, or 8.5** with these extensions: GD, ZIP, PDO MySQL,
   mbstring, intl, bcmath, and fileinfo. Most hosts enable all of them; the
-  guides show how to check.
+  guides show how to check. Keeping media in an S3-compatible bucket
+  instead of on the server's disk also needs `curl` and `SimpleXML`
+  ([Media storage](../storage.md)).
 - **A MySQL or MariaDB database** and a database user. KomaEngine is tested with
   MariaDB 11.8 and MySQL 8.4.
 - **Terminal access**: SSH, or the terminal built into the control panel.

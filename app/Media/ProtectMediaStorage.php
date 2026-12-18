@@ -11,9 +11,27 @@ use SplFileInfo;
 
 class ProtectMediaStorage
 {
+    /** Whether media is kept in a bucket, so nothing local is protected here. */
+    public function usesBucket(): bool
+    {
+        return ! app(MediaStorage::class)->isLocal();
+    }
+
     public function migrate(): int
     {
         $source = (string) config('installer.legacy_public_media_path', storage_path('app/public/media'));
+
+        // Legacy files are only ever moved into the local media folder. A
+        // bucket site has none to move, and must not keep any in public
+        // storage, where they would stay readable by anyone.
+        if ($this->usesBucket()) {
+            if (file_exists($source) || is_link($source)) {
+                throw new RuntimeException('Move legacy media before switching to a bucket: storage/app/public/media still holds manga files, and they are never copied to the bucket.');
+            }
+
+            return 0;
+        }
+
         $target = (string) config('filesystems.disks.media.root', storage_path('app/media'));
 
         $this->assertSafeRoot($source, storage_path('app/public'), 'legacy media');

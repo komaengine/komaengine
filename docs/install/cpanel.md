@@ -208,8 +208,12 @@ that **MultiPHP Manager** leaves on **inherit**. If your host's instructions
 say otherwise, follow them.
 
 On plain cPanel servers (without **Select PHP Version**), you cannot add PHP
-extensions yourself. The web installer checks them in step 9; if one is
-missing, ask your host to install it.
+extensions yourself. The web installer checks GD, ZIP, and PDO MySQL in
+step 9, but not mbstring, intl, bcmath, or fileinfo; your host can tell you
+whether those are enabled. If one is missing, ask your host to install it.
+To keep media in a bucket rather than on this server's disk, PHP also needs
+`curl` and `SimpleXML` (see [Media storage](../storage.md)); the local disk
+does not.
 
 Write down the PHP version you chose; the terminal commands later must use the
 same one.
@@ -358,7 +362,7 @@ screens:
 | **Choose your language** | Pick the site language and choose **Continue**. |
 | **Welcome to the five-minute install** | A list of checks. Every required row must show it is ready. If **Web document root** is not ready, recheck step 4; for any other row, see [Troubleshooting](troubleshooting.md). Choose **Continue**. |
 | **Database connection** | The values from `.env` are already filled in. Type the database password, choose **Test connection**, wait for **Connection successful.**, then **Continue**. |
-| **Where should pages live?** | Keep **Local disk** and choose **Continue**. |
+| **Where should pages live?** | Keep **Local disk** and choose **Continue**. To keep media in a bucket instead, see [Choosing a bucket when installing](../storage.md#choosing-a-bucket-when-installing). |
 | **Set up your site** | Enter the site title, the address (`https://manga.example.com`), and your administrator name, email, and password. Choose **Install Koma Engine**. |
 | **Koma Engine is installed** | Choose **Open dashboard**. |
 

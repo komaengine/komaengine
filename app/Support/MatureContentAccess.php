@@ -30,6 +30,12 @@ class MatureContentAccess
         return ! $this->allows($request);
     }
 
+    /** Whether the gate stands in front of a series for anyone who has not confirmed. */
+    public function gates(Series $series): bool
+    {
+        return $series->content_rating === 'mature' && $this->gateEnabled();
+    }
+
     public function requiresConfirmation(Series $series, Request $request): bool
     {
         return $series->content_rating === 'mature' && $this->hidesMature($request);

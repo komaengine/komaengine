@@ -206,7 +206,11 @@ class KomaSetup extends Command
             return;
         }
 
-        $this->record('media', 'ok', $moved > 0 ? "protected ({$moved} legacy file(s) moved)" : 'protected', true);
+        $this->record('media', 'ok', match (true) {
+            $media->usesBucket() => 'kept in a bucket; no legacy media to move',
+            $moved > 0 => "protected ({$moved} legacy file(s) moved)",
+            default => 'protected',
+        }, true);
     }
 
     /**

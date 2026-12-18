@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\BulkChapterUploadRequest;
 use App\Media\ImageProcessingException;
+use App\Media\Migration\MediaWriteFreeze;
+use App\Media\Migration\MediaWritesFrozen;
 use App\Models\Chapter;
 use App\Models\Series;
 use App\Publishing\BulkChapterUploadService;
@@ -52,6 +54,10 @@ class BulkChapterController extends Controller
             return response()->json([
                 'message' => $exception->getMessage().' No chapters or page files were kept.',
             ], $exception->clientFault ? 422 : 500);
+        } catch (MediaWritesFrozen $exception) {
+            return response()->json([
+                'message' => $exception->getMessage().' No chapters or page files were kept.',
+            ], 503, ['Retry-After' => (string) MediaWriteFreeze::RETRY_AFTER]);
         } catch (Throwable $exception) {
             report($exception);
 

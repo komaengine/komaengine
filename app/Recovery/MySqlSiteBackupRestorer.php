@@ -2,6 +2,8 @@
 
 namespace App\Recovery;
 
+use App\Media\MediaStorage;
+use App\Media\StorageMarker;
 use Throwable;
 
 class MySqlSiteBackupRestorer
@@ -70,6 +72,47 @@ class MySqlSiteBackupRestorer
     public function restore(MySqlRestoreTarget $target): void
     {
         $this->run($target, [], $target->dumpPath, false);
+    }
+
+    /**
+     * Points the loaded database's media settings at the restored media, as
+     * SiteBackupRestorer does for SQLite: a bucket target's new binding (O13)
+     * with media_disk s3, or with null no binding and media_disk local; the
+     * source's Settings bucket values and secret are removed either way. A
+     * database without the settings table is left alone for a local target.
+     * Every statement is fixed text around a checked table name and binding.
+     */
+    public function bindMedia(MySqlRestoreTarget $target, string $table, ?string $binding): void
+    {
+        if (preg_match('/\A[A-Za-z0-9_]+\z/D', $table) !== 1 || ($binding !== null && preg_match('/\A[a-f0-9]{32}\z/D', $binding) !== 1)) {
+            throw new SiteBackupException('The restored database\'s media binding is invalid.');
+        }
+
+        $remove = $binding === null ? [StorageMarker::SETTING, ...MediaStorage::bucketSettingKeys()] : MediaStorage::bucketSettingKeys();
+        $keys = implode(', ', array_map(fn (string $key) => "'{$key}'", $remove));
+        $disk = MediaStorage::DISK_SETTING;
+        $now = now()->format('Y-m-d H:i:s');
+
+        if ($binding === null) {
+            $exists = trim($this->run($target, [
+                '--batch',
+                '--skip-column-names',
+                "--execute=SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '{$table}'",
+            ], null, true));
+            if (preg_match('/\A[1-9][0-9]*\z/D', $exists) === 1) {
+                $this->run($target, ["--execute=DELETE FROM `{$table}` WHERE `key` IN ({$keys}); "
+                    ."UPDATE `{$table}` SET `value` = '\"local\"', `updated_at` = '{$now}' WHERE `key` = '{$disk}' AND `value` <> '\"local\"'"], null, false);
+            }
+
+            return;
+        }
+
+        $key = StorageMarker::SETTING;
+        $this->run($target, [
+            "--execute=DELETE FROM `{$table}` WHERE `key` IN ({$keys}); "
+            ."INSERT INTO `{$table}` (`key`, `value`, `created_at`, `updated_at`) VALUES ('{$key}', '\"{$binding}\"', '{$now}', '{$now}'), "
+            ."('{$disk}', '\"s3\"', '{$now}', '{$now}') ON DUPLICATE KEY UPDATE `value` = VALUES(`value`), `updated_at` = VALUES(`updated_at`)",
+        ], null, false);
     }
 
     private function credentialsFile(?string $credentialsFile): string

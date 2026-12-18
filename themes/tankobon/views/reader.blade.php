@@ -1,9 +1,10 @@
 @php
+    $availability = \App\Media\PageAvailability::of($chapter->pages);
     $pages = $chapter->pages->map(fn ($p) => [
         'url' => $p->url(),
         'w' => $p->width,
         'h' => $p->height,
-        'available' => \Illuminate\Support\Facades\Storage::disk('media')->exists($p->image_path),
+        'available' => $availability->has($p),
     ])->values();
     $config = [
         'direction' => $series->reading_direction,

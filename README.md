@@ -20,6 +20,14 @@ KomaEngine Community Edition is free and open source under the
   scheduled releases.
 - Local image processing. Manga media is kept in protected storage and served
   through routes that respect visibility and mature-content settings.
+- Media on the server's disk, the default, or in a private S3-compatible
+  bucket in your own provider account, chosen in the installer, in
+  **Settings**, or in the server environment. KomaEngine still serves every
+  image itself, moves an existing site's media either way with every copy
+  verified, backs up and restores bucket media like local media, and can
+  link the images anyone may see on an optional CDN. Bucket storage was
+  tested against an S3-compatible test server, not a real provider; see
+  [Media storage](docs/storage.md).
 - Portable series archives (Koma Archive v2, with v1 still importable) for
   moving series between sites, with queued, retryable imports.
 - Theme and plugin extension points, including optional support links and
@@ -68,7 +76,9 @@ downloads cannot be installed.
 | [Local development](docs/install/local.md) | You are working on KomaEngine itself on your own machine. |
 
 Requirements: PHP 8.3, 8.4, or 8.5 with GD, ZIP, PDO, mbstring, intl, bcmath,
-and fileinfo; SQLite, MySQL, or MariaDB; and local disk for media. If something
+and fileinfo; SQLite, MySQL, or MariaDB; and local disk or an S3-compatible
+bucket for media ([Media storage](docs/storage.md)). Only a bucket also needs
+PHP's `curl` and `SimpleXML`. If something
 goes wrong, start with [Troubleshooting](docs/install/troubleshooting.md). Back
 up your site as described in the [recovery guide](docs/install/recovery.md).
 
@@ -102,10 +112,13 @@ under Plugins or Themes fetches the signed directory. None of these send
 anything about the site. `KOMA_UPDATE_CHECK=false` keeps update checks,
 **Check now**, and one-click updates off, `KOMA_SELF_UPDATE=false` turns off
 one-click updates alone, and `KOMA_EXTENSION_INSTALLS=false` turns off the
-directory. Visitors'
-browsers do make one kind of outside request: the admin, installer, and
-built-in themes load their fonts from Google Fonts. The core provides no
-payment, paywall, advertising, or object-storage service. Plugins that add remote scripts, advertising, analytics, or other
+directory. A site that keeps media in a bucket also connects to that
+bucket's endpoint, with the key an administrator configured, and to nothing
+else for media. Visitors'
+browsers do make outside requests: the admin, installer, and built-in
+themes load their fonts from Google Fonts, and on a site with a CDN set
+they load the images anyone may see from that CDN. The core provides no
+payment, paywall, advertising, object-storage, or CDN service. Plugins that add remote scripts, advertising, analytics, or other
 providers own those integrations and their data, retention, consent, and
 third-party terms.
 

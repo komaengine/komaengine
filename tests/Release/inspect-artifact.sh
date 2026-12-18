@@ -43,6 +43,7 @@ required=(
     docs/install/shared-hosting.md
     docs/install/troubleshooting.md
     docs/install/recovery.md
+    docs/storage.md
 )
 
 for path in "${required[@]}"; do
@@ -220,5 +221,14 @@ fi
     fi
 )
 php "$ROOT/scripts/release/assert-dist-vendor.php" "$PACKAGE/vendor" >/dev/null
+# The AWS SDK ships trimmed to S3 (with LICENSE and NOTICE); the one-click
+# updater's own extractor and limits accept the ZIP; the SDK, if present,
+# still builds a signed S3 request.
+php "$ROOT/scripts/release/trim-aws-sdk.php" --check "$PACKAGE/vendor" >/dev/null
+archive_path="$(cd "$(dirname "$ARCHIVE")" && pwd)/$(basename "$ARCHIVE")"
+(
+    cd "$PACKAGE"
+    php "$ROOT/tests/Release/support/check-core-package.php" "$archive_path"
+)
 
 printf 'Artifact inspection passed: %s\n' "$(basename "$ARCHIVE")"

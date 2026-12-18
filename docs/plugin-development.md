@@ -501,6 +501,11 @@ files on the `local` disk (`storage/app/private`) or the `media` disk, in a
 `plugins/<slug>/` folder. Never write into the plugin's own folder: an update
 replaces it, and a backup copies it as code, not data.
 
+Use the `media` disk only through its API (`put`, `get`, `readStream`,
+`writeStream`, `exists`, `delete`, `files`), never `path()` or PHP file
+functions on a path under `storage/app/media`. From 1.4 the media disk may be
+a bucket, which has no local path.
+
 ## Public pages and webhooks
 
 A plugin declares its own public routes and webhooks through its context.
@@ -972,7 +977,7 @@ A bundled plugin is a directory under `plugins/`:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.3.2
+  FROM ghcr.io/komaengine/komaengine:1.4.0
   COPY reading-note /var/www/html/plugins/reading-note
   ```
 

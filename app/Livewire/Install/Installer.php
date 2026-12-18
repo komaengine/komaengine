@@ -2,15 +2,22 @@
 
 namespace App\Livewire\Install;
 
+use App\Engine\Settings\SettingsSchema;
 use App\Install\InstallationException;
 use App\Install\InstalledState;
 use App\Install\InstallerService;
 use App\Install\InstallerSetupAuthority;
+use App\Media\MediaStorage;
+use App\Media\StorageMarker;
 use App\Models\Series;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use PDOException;
 use RuntimeException;
@@ -19,6 +26,15 @@ use Throwable;
 #[Layout('components.layouts.installer')]
 class Installer extends Component
 {
+    /** The bucket's secret access key, encrypted with APP_KEY, kept in this session only. */
+    private const SECRET_SESSION = 'koma.installer.bucket_secret';
+
+    /** A keyed hash of the bucket values that last passed Test connection. */
+    private const TESTED_SESSION = 'koma.installer.bucket_tested';
+
+    /** This installer session's storage binding (O13), so a retry knows its own marker. */
+    private const BINDING_SESSION = 'koma.installer.bucket_binding';
+
     public string $setupToken = '';
 
     public ?string $setupError = null;
@@ -41,7 +57,34 @@ class Installer extends Component
 
     public string $dbPrefix = '';
 
+    /** local or s3, set only by chooseStorage(). */
+    #[Locked]
     public string $storageDriver = 'local';
+
+    /**
+     * The bucket values, under the keys Settings → Media & Storage stores
+     * them with. The secret is not one of them (bucketSecret).
+     *
+     * @var array<string, mixed>
+     */
+    public array $bucket = [];
+
+    /**
+     * The secret access key field. A typed secret moves into this session,
+     * encrypted, as soon as it arrives, and the field is emptied, so the
+     * secret is never sent back to the browser. Empty means "keep the one
+     * already held".
+     */
+    public string $bucketSecret = '';
+
+    /**
+     * The last Test connection result: whether the bucket may be used, and
+     * fixed messages only. Never a credential or a provider's answer.
+     *
+     * @var array{ready: bool, message: string, prefix: ?string, warnings: list<string>}|null
+     */
+    #[Locked]
+    public ?array $storageTest = null;
 
     public string $siteTitle = 'My Manga Library';
 
@@ -88,6 +131,12 @@ class Installer extends Component
         $this->dbUsername = config('database.connections.mysql.username', '');
         $this->dbPrefix = config('database.connections.'.$this->dbConnection.'.prefix', '');
         $this->appUrl = request()->getSchemeAndHttpHost();
+
+        foreach (self::bucketKeys() as $key) {
+            $this->bucket[$key] = SettingsSchema::fields()[$key]['default'];
+        }
+        // A fresh page starts a fresh form; the binding stays for retries.
+        session()->forget([self::SECRET_SESSION, self::TESTED_SESSION]);
     }
 
     public function updated(string $property): void
@@ -96,6 +145,52 @@ class Installer extends Component
             $this->databaseOk = false;
             $this->databaseMessage = null;
         }
+
+        if ($property === 'bucket.'.MediaStorage::PROVIDER_SETTING) {
+            $this->bucket = MediaStorage::applyPreset($this->provider(), $this->bucket);
+        }
+
+        if (str_starts_with($property, 'bucket.')) {
+            $this->forgetStaleTest();
+        }
+    }
+
+    /**
+     * Moves a typed secret into this session, encrypted, and empties the
+     * field, so no response carries it back.
+     */
+    public function updatedBucketSecret(): void
+    {
+        $typed = trim($this->bucketSecret);
+        $this->bucketSecret = '';
+
+        if ($typed === '' || ! app(InstallerSetupAuthority::class)->authorized(request())) {
+            return;
+        }
+
+        if (mb_strlen($typed) > 400) {
+            $this->addError('bucketSecret', 'The secret access key may not be greater than 400 characters.');
+
+            return;
+        }
+
+        session()->put(self::SECRET_SESSION, Crypt::encryptString($typed));
+        $this->forgetStaleTest();
+    }
+
+    /** A result stays only while the values are the ones it tested. */
+    protected function forgetStaleTest(): void
+    {
+        if (! $this->bucketTested()) {
+            $this->storageTest = null;
+        }
+    }
+
+    protected function provider(): string
+    {
+        $provider = $this->bucket[MediaStorage::PROVIDER_SETTING] ?? null;
+
+        return is_string($provider) && isset(MediaStorage::PROVIDER_HINTS[$provider]) ? $provider : 'generic';
     }
 
     public function unlock(InstallerSetupAuthority $authority): void
@@ -132,8 +227,54 @@ class Installer extends Component
             return;
         }
 
-        if ($driver === 'local') {
+        if (in_array($driver, $this->storageChoices(), true)) {
             $this->storageDriver = $driver;
+        }
+    }
+
+    /**
+     * Test connection for the bucket values as typed: S9's checks (field
+     * rules, BucketAddress's address vetting, the probe), then the prefix,
+     * which must be empty, or hold this installer's own marker from an
+     * earlier attempt. Behind the setup token and throttled, because it
+     * makes this server connect to a typed address.
+     */
+    public function testStorage(MediaStorage $media): void
+    {
+        if (! $this->authorizeAction()) {
+            return;
+        }
+
+        $this->storageTest = null;
+        session()->forget(self::TESTED_SESSION);
+
+        if ($this->storageDriver !== MediaStorage::S3 || $this->bucketUnavailable() !== null || ! $this->storageCheckAllowed()) {
+            return;
+        }
+
+        $this->validate($this->bucketRules(), [], $this->bucketAttributes());
+        $config = $this->bucketConfig();
+        if (($problems = MediaStorage::fieldProblems($config)) !== []) {
+            foreach ($problems as $key => $messages) {
+                foreach ($messages as $message) {
+                    $this->addError($key === MediaStorage::SECRET_SETTING ? 'bucketSecret' : 'bucket.'.$key, $message);
+                }
+            }
+
+            return;
+        }
+
+        [$status, $prefix] = $media->inspect($config, $this->binding());
+        $ready = $status->ready && in_array($prefix, ['empty', 'this_site'], true);
+        $this->storageTest = [
+            'ready' => $ready,
+            'message' => $status->ready ? MediaStorage::connectedText($config) : (string) $status->problem(),
+            'prefix' => $status->ready ? MediaStorage::prefixText($prefix) : null,
+            'warnings' => $status->warningMessages(),
+        ];
+
+        if ($ready) {
+            session()->put(self::TESTED_SESSION, $this->fingerprint($config));
         }
     }
 
@@ -155,6 +296,12 @@ class Installer extends Component
             if (! $this->databaseOk) {
                 return;
             }
+        }
+
+        if ($this->step === 3 && ! $this->storageReady()) {
+            $this->addError('storage', 'Choose Test connection and wait for it to pass with these bucket values before you continue.');
+
+            return;
         }
 
         if ($this->step === 4) {
@@ -201,12 +348,19 @@ class Installer extends Component
         $this->installError = null;
         $this->validate($this->rules());
 
+        if (! $this->storageReady()) {
+            $this->installError = '[STORAGE_NOT_TESTED] The bucket values changed after their last test. Go back to Storage and choose Test connection.';
+
+            return;
+        }
+
         try {
-            $user = app(InstallerService::class)->install($this->payload());
+            $user = app(InstallerService::class)->install($this->payload() + $this->bucketPayload());
 
             Auth::login($user);
             session()->regenerate();
             app(InstallerSetupAuthority::class)->revoke(request());
+            session()->forget([self::SECRET_SESSION, self::TESTED_SESSION, self::BINDING_SESSION]);
 
             $this->installed = true;
             $this->installedAdminEmail = $user->email;
@@ -249,6 +403,7 @@ class Installer extends Component
         $runtimePaths = $this->runtimePathRequirement();
         $environment = $this->environmentRequirement();
         $validApplicationKey = $this->validApplicationKey();
+        $missingBucketExtensions = $this->missingBucketExtensions();
 
         return [
             [
@@ -285,6 +440,15 @@ class Installer extends Component
                 'label' => 'WebP optimization',
                 'value' => function_exists('imagewebp') ? 'available' : 'source-format fallback',
                 'ok' => function_exists('imagewebp'),
+                'required' => false,
+            ],
+            [
+                // Never a blocker: only the bucket choice needs them.
+                'label' => 'Bucket storage extensions',
+                'value' => $missingBucketExtensions === []
+                    ? implode(' and ', $this->bucketExtensions()).' available'
+                    : implode(' and ', $missingBucketExtensions).' missing; needed only for bucket storage',
+                'ok' => $missingBucketExtensions === [],
                 'required' => false,
             ],
             [
@@ -346,29 +510,201 @@ class Installer extends Component
      */
     protected function storageOptions(): array
     {
+        $unavailable = $this->bucketUnavailable();
+
         return [
             [
                 'id' => 'local',
                 'name' => 'Local disk',
-                'description' => 'Store pages on this server. Best for the first install.',
+                'description' => 'A private folder on this server (storage/app/media). The default; most sites start here.',
                 'enabled' => true,
                 'badge' => null,
             ],
             [
-                'id' => 's3',
-                'name' => 'Amazon S3 compatible',
-                'description' => 'Object storage for larger libraries. Not supported yet.',
-                'enabled' => false,
-                'badge' => 'Not yet',
-            ],
-            [
-                'id' => 'r2',
-                'name' => 'Cloudflare R2',
-                'description' => 'Zero-egress object storage. Not supported yet.',
-                'enabled' => false,
-                'badge' => 'Not yet',
+                'id' => MediaStorage::S3,
+                'name' => 'S3-compatible bucket',
+                'description' => $unavailable ?? 'A private bucket at Amazon S3, Cloudflare R2, Backblaze B2, MinIO, or another S3-compatible provider. Readers still get every image through this site, and full-site backups include the bucket\'s media.',
+                'enabled' => $unavailable === null,
+                'badge' => $unavailable === null ? null : 'Unavailable',
             ],
         ];
+    }
+
+    /** @return list<string> */
+    protected function storageChoices(): array
+    {
+        return $this->bucketUnavailable() === null ? ['local', MediaStorage::S3] : ['local'];
+    }
+
+    /**
+     * Why the bucket cannot be chosen here, or null: the server environment
+     * chooses media storage (O2), or PHP lacks an extension a bucket needs.
+     */
+    protected function bucketUnavailable(): ?string
+    {
+        if (MediaStorage::managedBy() !== MediaStorage::SETTINGS) {
+            return 'Set by the server environment (MEDIA_DISK_DRIVER and the MEDIA_S3_* values), so it is chosen there.';
+        }
+
+        $missing = $this->missingBucketExtensions();
+
+        return $missing === [] ? null : sprintf(
+            'Needs the PHP %s %s, which this server does not have. Ask your host to enable %s, or keep the local disk.',
+            implode(' and ', $missing),
+            count($missing) === 1 ? 'extension' : 'extensions',
+            count($missing) === 1 ? 'it' : 'them',
+        );
+    }
+
+    /** @return array<string, string> extension => label */
+    protected function bucketExtensions(): array
+    {
+        return (array) config('installer.bucket_extensions', []);
+    }
+
+    /** @return list<string> labels of the bucket extensions PHP lacks */
+    protected function missingBucketExtensions(): array
+    {
+        return array_values(array_filter($this->bucketExtensions(), fn (string $label, string $extension) => ! extension_loaded($extension), ARRAY_FILTER_USE_BOTH));
+    }
+
+    /** Whether step 3 may be left: always for the local disk; for a bucket, once these values passed Test connection. */
+    protected function storageReady(): bool
+    {
+        return $this->storageDriver !== MediaStorage::S3
+            || ($this->bucketUnavailable() === null && $this->bucketTested());
+    }
+
+    protected function bucketTested(): bool
+    {
+        $tested = session()->get(self::TESTED_SESSION);
+        $config = $this->bucketConfig();
+
+        return is_string($tested) && ($config['driver'] ?? null) === MediaStorage::S3
+            && hash_equals($tested, $this->fingerprint($config));
+    }
+
+    /**
+     * The bucket disk the typed values and the held secret describe, by
+     * Settings' rules (MediaStorage::settingsDiskConfig()).
+     *
+     * @return array<string, mixed>
+     */
+    protected function bucketConfig(): array
+    {
+        return MediaStorage::settingsDiskConfig($this->bucketValues() + [MediaStorage::SECRET_SETTING => $this->heldSecret()]);
+    }
+
+    /**
+     * The typed bucket values as Settings would store them.
+     *
+     * @return array<string, mixed>
+     */
+    protected function bucketValues(): array
+    {
+        $values = [];
+        foreach (self::bucketKeys() as $key) {
+            $value = $this->bucket[$key] ?? null;
+            $values[$key] = SettingsSchema::fields()[$key]['type'] === 'toggle' ? (bool) $value : trim(is_string($value) ? $value : '');
+        }
+
+        return $values;
+    }
+
+    /**
+     * What the installer adds to the payload for a bucket: nothing for the
+     * local disk, so a local install is exactly what it was.
+     *
+     * @return array<string, mixed>
+     */
+    protected function bucketPayload(): array
+    {
+        if ($this->storageDriver !== MediaStorage::S3) {
+            return [];
+        }
+
+        return [
+            'storage_bucket' => $this->bucketValues() + [MediaStorage::SECRET_SETTING => $this->heldSecret()],
+            'storage_binding' => $this->binding(),
+        ];
+    }
+
+    protected function heldSecret(): string
+    {
+        $held = session()->get(self::SECRET_SESSION);
+
+        try {
+            return is_string($held) ? Crypt::decryptString($held) : '';
+        } catch (DecryptException) {
+            return '';
+        }
+    }
+
+    protected function binding(): string
+    {
+        $binding = session()->get(self::BINDING_SESSION);
+        if (! is_string($binding) || $binding === '') {
+            session()->put(self::BINDING_SESSION, $binding = StorageMarker::newBinding());
+        }
+
+        return $binding;
+    }
+
+    /**
+     * A keyed hash of a bucket disk's settings, the secret included, so a
+     * changed value needs a new test. It stays in this session.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    protected function fingerprint(array $config): string
+    {
+        return hash_hmac('sha256', json_encode($config, JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
+    /** Counts one bucket check against this visitor's minute. */
+    protected function storageCheckAllowed(): bool
+    {
+        $limit = 'koma-installer-storage-check:'.request()->ip();
+        if (RateLimiter::tooManyAttempts($limit, MediaStorage::CHECKS_PER_MINUTE)) {
+            $this->addError('storage', 'Too many storage checks in a minute. Wait '.RateLimiter::availableIn($limit).' seconds, then try again.');
+
+            return false;
+        }
+
+        RateLimiter::hit($limit, 60);
+
+        return true;
+    }
+
+    /** @return list<string> the bucket fields of Settings → Media & Storage, but the secret */
+    protected static function bucketKeys(): array
+    {
+        return array_values(array_filter(
+            array_keys(array_filter(SettingsSchema::fields(), fn ($field) => ($field['panel'] ?? null) === 'storage')),
+            fn (string $key) => $key !== MediaStorage::SECRET_SETTING,
+        ));
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    protected function bucketRules(): array
+    {
+        $rules = [];
+        foreach (self::bucketKeys() as $key) {
+            $rules['bucket.'.$key] = SettingsSchema::fields()[$key]['rules'];
+        }
+
+        return $rules;
+    }
+
+    /** @return array<string, string> */
+    protected function bucketAttributes(): array
+    {
+        $attributes = [];
+        foreach (self::bucketKeys() as $key) {
+            $attributes['bucket.'.$key] = strtolower(SettingsSchema::fields()[$key]['label']);
+        }
+
+        return $attributes;
     }
 
     /**
@@ -494,7 +830,7 @@ class Installer extends Component
     {
         return $this->databaseRules() + [
             'language' => ['required', Rule::in(array_keys($this->languages()))],
-            'storageDriver' => ['required', 'in:local'],
+            'storageDriver' => ['required', Rule::in($this->storageChoices())],
             'siteTitle' => ['required', 'string', 'max:120'],
             'appUrl' => ['required', 'url', 'max:255'],
             'adminName' => ['required', 'string', 'max:80'],
@@ -677,6 +1013,11 @@ class Installer extends Component
             'requirements' => $setupAuthorized ? $this->requirements() : [],
             'requirementsPass' => $setupAuthorized && $this->requirementsPass(),
             'storageOptions' => $setupAuthorized ? $this->storageOptions() : [],
+            'storageEnvironment' => $setupAuthorized && MediaStorage::managedBy() !== MediaStorage::SETTINGS
+                ? app(MediaStorage::class)->summary() : null,
+            'storageReady' => $setupAuthorized && $this->storageReady(),
+            'storageHints' => MediaStorage::PROVIDER_HINTS[$this->provider()],
+            'secretHeld' => $setupAuthorized && $this->heldSecret() !== '',
             'composeRuntime' => $setupAuthorized && $this->composeRuntime(),
             'sqliteProblem' => $setupAuthorized && $this->dbConnection === 'sqlite' ? $this->sqliteProblem() : null,
         ]);

@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\FailingWritesDisk;
 
 uses(RefreshDatabase::class);
 
@@ -206,7 +207,7 @@ test('storage replacement failure leaves the old page untouched', function () {
     Storage::fake('media');
     $oldPath = 'legacy/original.jpg';
     Storage::disk('media')->put($oldPath, 'still-readable');
-    Storage::disk('media')->put('pages', 'blocks replacement directory creation');
+    Storage::set('media', FailingWritesDisk::wrap(Storage::disk('media'), 'pages/'));
     $page = $this->pages[0];
     $page->update(['image_path' => $oldPath]);
 

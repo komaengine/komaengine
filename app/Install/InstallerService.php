@@ -3,6 +3,10 @@
 namespace App\Install;
 
 use App\Engine\Settings\Settings;
+use App\Engine\Settings\SettingsSchema;
+use App\Media\MediaStorage;
+use App\Media\MediaStorageStatus;
+use App\Media\StorageMarker;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Support\Facades\Artisan;
@@ -11,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
 
@@ -81,6 +86,9 @@ class InstallerService
             try {
                 $this->ensureNotInstalled();
                 $this->probeDatabase($data);
+                // Before anything is written: a bucket that fails leaves the
+                // site exactly as it was.
+                $bucket = $this->checkBucket($data);
 
                 if (! app()->environment('testing')) {
                     $this->applyRuntimeDatabase($data);
@@ -111,7 +119,7 @@ class InstallerService
                 $this->ensureStorageLink();
                 $this->writeRobots((bool) $data['discourage_indexing']);
 
-                $user = DB::transaction(function () use ($data, $settings): User {
+                $user = DB::transaction(function () use ($data, $settings, $bucket): User {
                     $user = User::query()->updateOrCreate(
                         ['email' => $data['admin_email']],
                         [
@@ -134,8 +142,17 @@ class InstallerService
                         // Off unless the administrator ticked it; see UpdateCheck.
                         'update_checks' => (bool) ($data['check_for_updates'] ?? false),
                         'enabled_plugins' => [],
-                        'media_disk' => 'local',
+                        'media_disk' => $bucket === null ? 'local' : MediaStorage::S3,
                     ]);
+
+                    if ($bucket !== null) {
+                        // Stored as Settings → Media & Storage stores them, the
+                        // secret encrypted, with this install's binding (O13).
+                        $settings->setManyWithSecrets(
+                            $bucket['values'] + [StorageMarker::SETTING => $bucket['binding']],
+                            [MediaStorage::SECRET_SETTING => $bucket['secret']],
+                        );
+                    }
 
                     $settings->forget('installation_state');
 
@@ -148,6 +165,10 @@ class InstallerService
 
                 $this->writeInstalledMarker();
                 $environmentBackup?->commit();
+
+                if ($bucket !== null) {
+                    $this->markBucket($bucket);
+                }
 
                 return $user;
             } catch (Throwable $exception) {
@@ -162,6 +183,93 @@ class InstallerService
                 throw $exception;
             }
         });
+    }
+
+    /**
+     * For a bucket choice (storage_driver s3): the typed values held to
+     * Settings' rules, then checked as Test connection checks them, with a
+     * prefix that is empty or carries this install's own marker from an
+     * earlier attempt. Null for the local disk.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{values: array<string, mixed>, secret: string, binding: string, config: array<string, mixed>}|null
+     */
+    protected function checkBucket(array $data): ?array
+    {
+        if (($data['storage_driver'] ?? 'local') !== MediaStorage::S3) {
+            return null;
+        }
+
+        if (MediaStorage::managedBy() !== MediaStorage::SETTINGS) {
+            throw new InstallationException(
+                'STORAGE_SET_BY_ENVIRONMENT',
+                'Media storage is set by the server environment (MEDIA_DISK_DRIVER and the MEDIA_S3_* values), so the installer cannot choose a bucket.',
+            );
+        }
+
+        $typed = (array) ($data['storage_bucket'] ?? []);
+        $providers = array_keys((array) SettingsSchema::fields()[MediaStorage::PROVIDER_SETTING]['options']);
+        $values = [MediaStorage::PROVIDER_SETTING => in_array($typed[MediaStorage::PROVIDER_SETTING] ?? null, $providers, true)
+            ? $typed[MediaStorage::PROVIDER_SETTING] : 'generic'];
+        foreach (array_keys(MediaStorage::SETTING_KEYS) as $key) {
+            if ($key !== MediaStorage::SECRET_SETTING) {
+                $values[$key] = $key === 'media_s3_path_style' ? (bool) ($typed[$key] ?? false) : trim((string) ($typed[$key] ?? ''));
+            }
+        }
+        $secret = trim((string) ($typed[MediaStorage::SECRET_SETTING] ?? ''));
+        $binding = (string) ($data['storage_binding'] ?? '');
+        if (preg_match('/\A[0-9a-f]{32}\z/', $binding) !== 1) {
+            $binding = StorageMarker::newBinding();
+        }
+
+        $config = MediaStorage::settingsDiskConfig($values + [MediaStorage::SECRET_SETTING => $secret]);
+        if (($config['driver'] ?? null) !== MediaStorage::S3) {
+            throw new InstallationException(
+                'STORAGE_INVALID',
+                implode(' ', array_merge(...array_values(MediaStorage::fieldProblems($config)))).' Go back to Storage and correct the bucket settings.',
+            );
+        }
+
+        [$status, $prefix] = app(MediaStorage::class)->inspect($config, $binding);
+        if (! $status->ready || ! in_array($prefix, ['empty', 'this_site'], true)) {
+            throw new InstallationException(
+                'STORAGE_CHECK_FAILED',
+                'The bucket failed its check: '.($status->ready ? MediaStorage::prefixText($prefix) : $status->problem())
+                    .' Go back to Storage, correct it, and test the connection again.',
+            );
+        }
+
+        return ['values' => $values, 'secret' => $secret, 'binding' => $binding, 'config' => $config];
+    }
+
+    /**
+     * Marks the bucket prefix as this site's once the install has committed
+     * (O13), then asks queue workers that started before the install, and so
+     * read no bucket, to restart. A failure here does not undo the install:
+     * the prefix was checked empty and the binding is stored, so the site's
+     * first full storage check (koma:doctor, Health, the Docker healthcheck)
+     * claims the prefix with that binding.
+     *
+     * @param  array{values: array<string, mixed>, secret: string, binding: string, config: array<string, mixed>}  $bucket
+     */
+    protected function markBucket(array $bucket): void
+    {
+        try {
+            $connect = app(MediaStorage::class)->connectConfig(array_merge($bucket['config'], ['throw' => true]));
+            if ($connect instanceof MediaStorageStatus) {
+                throw new RuntimeException('The bucket address was refused: '.$connect->code.'.');
+            }
+
+            StorageMarker::write(Storage::build($connect)->getDriver(), $bucket['binding']);
+        } catch (Throwable $exception) {
+            Log::warning('Installer could not mark the bucket prefix; the first full storage check will.', MediaStorage::failureContext($exception));
+        }
+
+        try {
+            $this->runArtisan('queue:restart', []);
+        } catch (Throwable $exception) {
+            Log::warning('Installer could not signal queue workers to restart.', ['error' => $exception::class]);
+        }
     }
 
     /**

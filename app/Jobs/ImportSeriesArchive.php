@@ -6,12 +6,14 @@ use App\Archives\ArchiveException;
 use App\Archives\ArchivePublishingMode;
 use App\Archives\ImportedArchive;
 use App\Archives\SeriesArchiveImporter;
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Series;
 use App\Models\SeriesArchiveImport;
 use App\Support\Facades\Hook;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -82,6 +84,14 @@ class ImportSeriesArchive implements ShouldQueue
                 'error' => null,
                 'started_at' => now(),
             ])->save();
+
+            // Marked validating first, so a media migration about to pause
+            // media changes sees this import and waits for it instead.
+            if (app(MediaWriteFreeze::class)->active()) {
+                $this->waitForMediaMove($record);
+
+                return;
+            }
 
             self::$importing[$this->importId] = true;
             $result = $importer->import(
@@ -202,6 +212,47 @@ class ImportSeriesArchive implements ShouldQueue
                 $this->announce($record);
             }
         }
+    }
+
+    /**
+     * Media changes are paused while media moves to new storage: put the
+     * import back in the queue to start after the move. The job has one try,
+     * so it is queued again rather than released. A synchronous queue would
+     * run it again at once, so there it fails, and Retry import starts it.
+     */
+    protected function waitForMediaMove(SeriesArchiveImport $record): void
+    {
+        $connection = $this->job?->getConnectionName();
+
+        if ($connection !== null && config("queue.connections.{$connection}.driver") !== 'sync') {
+            try {
+                Bus::dispatch((new static($this->importId))
+                    ->onConnection($connection)
+                    ->delay(now()->addSeconds(MediaWriteFreeze::RETRY_AFTER)));
+
+                $record->forceFill([
+                    'status' => SeriesArchiveImport::STATUS_QUEUED,
+                    'progress' => 0,
+                    'stage' => 'Queued',
+                    'message' => 'Media changes are paused while media moves to new storage. The import starts when the move has finished.',
+                    'started_at' => null,
+                ])->save();
+
+                return;
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        }
+
+        $record->forceFill([
+            'status' => SeriesArchiveImport::STATUS_FAILED,
+            'stage' => 'Waiting for media storage',
+            'message' => 'Nothing was imported.',
+            'error' => 'Media changes are paused while media moves to new storage. Retry the import when the move has finished.',
+            'completed_at' => now(),
+        ])->save();
+
+        $this->announce($record);
     }
 
     /**

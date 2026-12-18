@@ -2,6 +2,7 @@
 
 namespace App\Archives;
 
+use App\Media\Migration\MediaWriteFreeze;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
@@ -10,6 +11,8 @@ class ArchiveMediaStore
 {
     public function store(string $stagedPath, string $destination, int $expectedBytes): void
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $stream = @fopen($stagedPath, 'rb');
 
         if (! is_resource($stream)) {

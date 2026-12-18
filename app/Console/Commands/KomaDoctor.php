@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Engine\Health\ReadinessChecks;
+use App\Media\MediaStorage;
 use Illuminate\Console\Command;
 
 class KomaDoctor extends Command
@@ -13,7 +14,7 @@ class KomaDoctor extends Command
 
     protected $description = 'Check KomaEngine configuration and operational readiness';
 
-    public function handle(ReadinessChecks $readiness): int
+    public function handle(ReadinessChecks $readiness, MediaStorage $media): int
     {
         $mode = (string) $this->option('mode');
 
@@ -36,6 +37,16 @@ class KomaDoctor extends Command
                     default => 'FAIL',
                 };
                 $this->line(sprintf('%-16s %s', $name, $state));
+            }
+
+            // Where bucket media is kept and, when its check fails, why; the
+            // JSON keeps its shape, so this is for people only.
+            if (($status = $readiness->mediaStatus()) !== null) {
+                $this->line('Media storage: '.$media->summary());
+
+                if (($problem = $status->problem()) !== null) {
+                    $this->line('  '.$problem);
+                }
             }
 
             foreach ($payload['warnings'] ?? [] as $warning) {

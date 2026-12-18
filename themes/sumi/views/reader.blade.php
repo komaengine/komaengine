@@ -1,5 +1,6 @@
 @php
-    $pages = $chapter->pages->map(fn ($page) => ['url' => $page->url(), 'w' => $page->width, 'h' => $page->height, 'available' => \Illuminate\Support\Facades\Storage::disk('media')->exists($page->image_path)])->values();
+    $availability = \App\Media\PageAvailability::of($chapter->pages);
+    $pages = $chapter->pages->map(fn ($page) => ['url' => $page->url(), 'w' => $page->width, 'h' => $page->height, 'available' => $availability->has($page)])->values();
     $config = ['direction' => $series->reading_direction, 'initialMode' => $readerMode, 'authenticated' => auth()->check(), 'preferenceUrl' => auth()->check() ? route('reader.preferences.mode') : null, 'prev' => $prev ? route('reader', [$series, $prev->displayNumber()]) : null, 'next' => $next ? route('reader', [$series, $next->displayNumber()]) : null, 'seriesUrl' => route('series.show', $series), 'pages' => $pages];
 @endphp
 <!DOCTYPE html>

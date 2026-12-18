@@ -3,6 +3,7 @@
 namespace App\Publishing;
 
 use App\Media\ImageProcessor;
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
@@ -28,6 +29,8 @@ class ChapterUploadService
         bool $publish,
         ?CarbonInterface $publishAt = null,
     ): Chapter {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $attemptedPaths = [];
         $directories = [];
 

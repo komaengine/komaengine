@@ -15,7 +15,7 @@ RUN npm run build
 # ---- Stage 2: runtime (Apache + PHP-FPM 8.4) ----
 FROM php:8.4.28-fpm-bookworm@sha256:54ce0ded7582385bf6b522aff920d2eff5ec60da9476d8c52ce6aa69c9c5c7cb AS runtime
 
-ARG KOMA_RELEASE_VERSION=1.3.2
+ARG KOMA_RELEASE_VERSION=1.4.0
 ARG KOMA_RELEASE_COMMIT=unavailable
 ARG KOMA_RELEASE_DIRTY=unknown
 ARG KOMA_RELEASE_BUILD_ID=development
@@ -71,7 +71,7 @@ RUN set -eu; \
         | awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) { next }; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' \
         | sort -u | xargs -r dpkg-query --search | cut -d: -f1 | sort -u | xargs -r apt-mark manual > /dev/null; \
     apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \
-    php -r 'foreach (["gd", "zip", "intl", "pdo_mysql", "mbstring", "bcmath", "exif", "pcntl", "Zend OPcache"] as $e) { if (! extension_loaded($e)) { fwrite(STDERR, "PHP extension did not load: $e\n"); exit(1); } }'; \
+    php -r 'foreach (["gd", "zip", "intl", "pdo_mysql", "mbstring", "bcmath", "exif", "pcntl", "curl", "SimpleXML", "Zend OPcache"] as $e) { if (! extension_loaded($e)) { fwrite(STDERR, "PHP extension did not load: $e\n"); exit(1); } }'; \
     if dpkg-query -W -f='${Status}' linux-libc-dev 2>/dev/null | grep -q 'install ok installed'; then \
         echo 'Build-only kernel headers are still installed.' >&2; exit 1; \
     fi; \
@@ -91,12 +91,16 @@ COPY docker/apache/vhost.conf /etc/apache2/sites-available/000-default.conf
 COPY docker/entrypoint.sh /usr/local/bin/koma-entrypoint
 RUN chmod +x /usr/local/bin/koma-entrypoint
 
-# Install PHP dependencies first for better layer caching.
+# Install PHP dependencies first for better layer caching. With --no-scripts
+# the AWS SDK's own service trim never runs, so trim-aws-sdk.php does the same
+# before the class map is written below.
 COPY composer.json composer.lock package-lock.json ./
 COPY scripts/release/assert-dist-vendor.php /tmp/assert-dist-vendor.php
+COPY scripts/release/trim-aws-sdk.php /tmp/trim-aws-sdk.php
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction \
     && php /tmp/assert-dist-vendor.php vendor \
-    && rm /tmp/assert-dist-vendor.php
+    && php /tmp/trim-aws-sdk.php vendor \
+    && rm /tmp/assert-dist-vendor.php /tmp/trim-aws-sdk.php
 
 # Application source is an allowlist. Never replace this with COPY . .;
 # ignored local databases and test manga must not enter a release image.

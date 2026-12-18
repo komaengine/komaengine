@@ -26,6 +26,11 @@ return [
     'public_storage_target' => storage_path('app/public'),
     'verify_storage_link_in_tests' => false,
     'verify_environment_in_tests' => false,
+
+    // PHP extensions a bucket needs (the S3 client's HTTP and XML), by name =>
+    // label. Missing ones disable the installer's bucket choice; never local.
+    'bucket_extensions' => ['curl' => 'curl', 'simplexml' => 'SimpleXML'],
+
     'runtime_paths' => [
         'storage/framework/cache' => storage_path('framework/cache'),
         'storage/framework/sessions' => storage_path('framework/sessions'),

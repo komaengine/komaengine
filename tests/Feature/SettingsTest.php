@@ -230,7 +230,8 @@ test('each settings tab renders its fields', function () {
     // The media tab also renders the storage panel.
     $this->actingAs($admin)->get(route('admin.settings', ['tab' => 'media']))
         ->assertSee('Media stored')
-        ->assertSee('Remote storage (S3 / R2 / CDN)');
+        ->assertSee('Test connection')
+        ->assertDontSee('is not supported yet');
 });
 
 test('mail settings encrypt credentials, preserve their mask, and bridge into runtime config', function () {

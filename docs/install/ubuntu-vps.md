@@ -498,7 +498,7 @@ In the browser at `https://manga.example.com/install`:
 | **Choose your language** | Pick the site language and choose **Continue**. |
 | **Welcome to the five-minute install** | A list of checks. Every required row must show it is ready; if one does not, see [Troubleshooting](troubleshooting.md) and reload. Choose **Continue**. |
 | **Database connection** | The values from `.env` are already filled in. Type the database password from step 3, choose **Test connection**, wait for **Connection successful.**, then **Continue**. |
-| **Where should pages live?** | Keep **Local disk** and choose **Continue**. |
+| **Where should pages live?** | Keep **Local disk** and choose **Continue**. To keep media in a bucket instead, see [Choosing a bucket when installing](../storage.md#choosing-a-bucket-when-installing). |
 | **Set up your site** | Enter the site title, the address (`https://manga.example.com`), and your administrator name, email, and password. Choose **Install Koma Engine**. |
 | **Koma Engine is installed** | Choose **Open dashboard**. |
 

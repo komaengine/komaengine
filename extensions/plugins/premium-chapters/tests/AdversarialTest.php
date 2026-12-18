@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use KomaEngine\PremiumChapters\Entitlements;
+use Tests\Support\CountingDisk;
 
 require_once __DIR__.'/Support/helpers.php';
 
@@ -170,6 +171,25 @@ test('no paid response can be stored by a shared cache', function () {
     $image = $this->get($page)->assertOk();
     assertNotShared($image);
     expect($image->headers->get('Cache-Control'))->toContain('no-store');
+});
+
+test('a locked page image is a 404 that asks storage nothing', function () {
+    Storage::set('media', $disk = CountingDisk::wrap(Storage::disk('media')));
+    $page = pageUrl($this->site->series, $this->site->paid, $this->site->pages[0]);
+
+    foreach ([null, $this->site->reader, $this->site->buyer] as $viewer) {
+        $viewer ? $this->actingAs($viewer) : auth()->logout();
+
+        $this->get($page)->assertNotFound();
+    }
+
+    expect($disk->calls)->toBe([]);
+
+    app(Entitlements::class)->grantFromCheckout(paidSession($this->site->buyer, $this->site->paid));
+    $image = $this->actingAs($this->site->buyer)->get($page)->assertOk();
+
+    expect($image->streamedContent())->toBe('page-bytes-1')
+        ->and($image->headers->get('Cache-Control'))->toBe('max-age=0, no-store, private');
 });
 
 test('asking for JSON gets the same locked page with no pages', function () {

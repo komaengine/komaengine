@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
+use Tests\Support\Buckets;
 use Tests\Support\CoreUpdateSite;
 use Tests\Support\SignedDirectory;
 
@@ -132,6 +133,30 @@ test('an administrator confirms the update, which requests it and lets them thro
 
     expect(app(UpdateState::class)->current())->toBeNull()
         ->and(app(UpdateState::class)->read())->toMatchArray(['phase' => 'cancelled', 'bypass_secret' => null]);
+});
+
+test('on a bucket site the confirmation says the backup downloads the bucket media and the update leaves it alone', function () {
+    $bucketWording = "This site's media is in a bucket, which the update does not touch.";
+    Livewire::actingAs($this->admin)->test(Updates::class)
+        ->call('confirmUpdate')
+        ->assertSee('That copy is not a backup.')
+        ->assertDontSee($bucketWording, false);
+
+    Buckets::useMedia([
+        'MEDIA_DISK_DRIVER' => 's3', 'MEDIA_S3_BUCKET' => 'koma-media', 'MEDIA_S3_REGION' => 'auto',
+        'MEDIA_S3_ENDPOINT' => 'https://storage.example.test', 'MEDIA_S3_ACCESS_KEY_ID' => 'koma-test-access-key',
+        'MEDIA_S3_SECRET_ACCESS_KEY' => 'koma-test-secret-value', 'MEDIA_S3_PATH_STYLE' => true, 'MEDIA_S3_PREFIX' => 'sites/koma',
+    ]);
+
+    Livewire::actingAs($this->admin)->test(Updates::class)
+        ->call('confirmUpdate')
+        ->assertSee('That copy is not a backup.')
+        ->assertSee('php artisan koma:site-backup:create')
+        ->assertSee($bucketWording, false)
+        ->assertSee('The full-site backup downloads all of it to this server,')
+        ->assertSee('a provider that charges for downloads bills for it.')
+        ->assertDontSee('koma-test-secret-value')
+        ->assertDontSee('storage.example.test');
 });
 
 test('only an administrator can start, cancel, or dismiss an update', function () {

@@ -2,6 +2,7 @@
 
 namespace App\Publishing;
 
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Series;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,8 @@ class BulkChapterUploadService
      */
     public function store(Series $series, array $chapters): array
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $createdDirectories = [];
 
         try {

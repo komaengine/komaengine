@@ -93,6 +93,17 @@ Use `@extends('theme::layout')`, `@include('theme::…')`, and named routes so
 fallback templates keep working after activation. Do not assume a specific
 database driver, storage path, hostname, or installation subdirectory.
 
+To mark a page whose image is missing, as the built-in readers do, use
+`App\Media\PageAvailability::of($chapter->pages)` and its `has($page)`. It
+lists each page folder once. Do not call `Storage::disk('media')->exists()`
+for each page: on a bucket that is one request per page.
+
+Link images with `$page->url()`, `$series->coverUrl()`,
+`$series->coverThumbnailUrl()`, `Koma::logo()`, and `Koma::siteIcon()`, never
+with `route('media.…')` or a path of your own. When the site has a CDN, those
+return its address for images anyone may see, and this site's address for the
+rest (see `docs/storage.md`).
+
 ## Locked chapters and chapter badges
 
 A plugin can lock a chapter for some readers (see
@@ -255,7 +266,7 @@ there depends on how KomaEngine is installed:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.3.2
+  FROM ghcr.io/komaengine/komaengine:1.4.0
   COPY paper-moon /var/www/html/themes/paper-moon
   ```
 

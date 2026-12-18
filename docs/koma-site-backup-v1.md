@@ -19,7 +19,7 @@ backup-name/
     database.sqlite                 # SQLite only
     database.sql                    # MySQL/MariaDB only
   storage/
-    public/media/...                # every durable public media object
+    public/media/...                # every durable media object, from storage/app/media or the media bucket
     private/...                     # retryable retained inputs, including archive sources
   release/
     composer.lock
@@ -68,7 +68,8 @@ write the expanded identity.
 The format preserves the recovery contract’s required inventory:
 
 - a consistent SQLite database or MySQL/MariaDB logical dump;
-- every public media object and retryable private input;
+- every public media object and retryable private input (on a bucket site,
+  every object under the media prefix except its `.koma/` folder);
 - Composer lock plus build/git identity and enabled plugin/theme manifests,
   code, and operator-owned assets;
 - one **operator-provided encrypted** bundle holding the stable app key,
@@ -99,6 +100,15 @@ SQLite restore is available behind an explicit destructive guard:
 ```text
 koma:site-backup:restore <absolute-backup-directory> --target-root=<absolute-new-isolated-root>
 koma:site-backup:restore <absolute-backup-directory> --target-root=<absolute-new-isolated-root> --force
+```
+
+Media goes into the target's `storage/app/media` unless a bucket media
+target is chosen: a new, empty prefix described by an operator-created
+mode-0600 file of `MEDIA_S3_*` values (see
+[restoring media into a bucket](install/recovery.md#restoring-media-into-a-bucket)):
+
+```text
+koma:site-backup:restore <absolute-backup-directory> --target-root=<absolute-new-isolated-root> --media-target=bucket --media-credentials=<absolute-media-target.env>
 ```
 
 MySQL and MariaDB restore additionally require a separately provisioned empty
@@ -135,6 +145,30 @@ directory, and atomically publishes that stage. It rejects the backup itself,
 project roots, current configured source paths, symlinks, and ambiguous targets;
 it never runs `migrate`. It creates and checks the target's relative
 `public/storage` link and creates only empty disposable cache/view directories.
+
+**Bucket sites.** On a site whose media disk is a bucket, `create` lists the
+whole media prefix, skips KomaEngine's own `.koma/` folder, and streams each
+object into `storage/public/media/<key>` while hashing it, exactly as a local
+file would be recorded. The format, manifest schema, and verifier are
+unchanged, and nothing about the bucket (endpoint, name, prefix, or
+credentials) is recorded. An object whose name is not a safe relative path
+(rule: `/`-separated segments of `A-Z a-z 0-9 . _ -`, never `.` or `..`),
+any listing or read failure, an object that changes while it is copied, or a
+page, cover, thumbnail, or branding path the database names but the bucket
+lacks fails the backup before anything is published. A local site's backup
+is unchanged and has no database reference check.
+
+`restore` takes `--media-target=local` (the default) or `bucket`. A local
+target receives the media files and the restored database's
+`media_storage_binding` setting is removed, so the copy is a local site. A
+bucket target must be empty and must not be, hold, or sit inside the
+restoring site's own media prefix; each file is uploaded from the verified
+backup, read back, and compared by SHA-256 before the next, then a new
+`.koma/site.json` marker is written and the same binding is stored in the
+restored database. The media credentials file must be absolute, mode 0600,
+owned by the restoring user, free of symbolic links, and hold only
+`MEDIA_DISK_DRIVER=s3` and `MEDIA_S3_*` lines; its contents never enter
+output, logs, or the target.
 
 For MySQL/MariaDB, the logical dump is loaded only through the supplied
 mode-0600 `--database-credentials` option file. Supported options are

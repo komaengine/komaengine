@@ -63,7 +63,7 @@ checkout, use the `docker-compose.yml` from the same release, set the image in
 the Docker env file, and pull instead of building:
 
 ```dotenv
-KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.3.2
+KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.4.0
 ```
 
 ```bash
@@ -72,7 +72,7 @@ docker compose --env-file ../koma.docker.env up -d --no-build --wait
 ```
 
 Use an exact version, never `latest`. Adding the digest from the release notes
-(`ghcr.io/komaengine/komaengine:1.3.2@sha256:…`) makes the reference
+(`ghcr.io/komaengine/komaengine:1.4.0@sha256:…`) makes the reference
 unchangeable, and [the supply-chain guide](../SUPPLY_CHAIN.md) shows how to
 verify the image's signature first. The `KOMA_RELEASE_*` values only apply to
 local builds and can stay at their defaults.
@@ -97,7 +97,12 @@ setup token. Do not place it in a URL or shared log. The database step is
 already filled in for the Compose MariaDB service: driver MariaDB, host `db`,
 port `3306`, and the database and user from the Docker env file. Enter only the
 password, which is the `KOMA_DB_PASSWORD` value in that file. SQLite is not
-offered under Docker Compose. After setup:
+offered under Docker Compose. The storage step keeps media on the
+`koma-storage` volume unless you choose a bucket there
+([Choosing a bucket when installing](../storage.md#choosing-a-bucket-when-installing));
+when the Docker env file sets `KOMA_MEDIA_DISK_DRIVER=s3` and the other
+`KOMA_MEDIA_S3_*` values, the step shows that bucket read-only instead.
+After setup:
 
 ```bash
 docker compose --env-file ../koma.docker.env exec app \
@@ -117,7 +122,13 @@ docker compose --env-file ../koma.docker.env --profile tools up -d adminer
 ```
 
 The web healthcheck is bootstrap readiness, so a fresh container can expose the
-installer. Operational readiness additionally requires `installed_at`. The
+installer. Operational readiness additionally requires `installed_at`. When
+media is in a bucket, chosen by `KOMA_MEDIA_DISK_DRIVER=s3` or in the
+installer or Settings ([docs/storage.md](../storage.md)), bootstrap
+readiness includes the bucket:
+the app container is reported unhealthy, and `up --wait` fails, while the
+bucket cannot be reached or refuses KomaEngine's key. The healthcheck only
+reads the bucket's small marker file. The
 worker refuses to start unless `KOMA_QUEUE_WORKER_TIMEOUT` is lower than
 `KOMA_DB_QUEUE_RETRY_AFTER`; the shipped values are 3,600 and 3,660 seconds.
 

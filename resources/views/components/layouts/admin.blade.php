@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700;800&family=Spline+Sans+Mono:wght@500;600&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <x-site-icon />
+    <x-site-icon :cdn="false" />
     @livewireStyles
 </head>
 <body class="h-full overflow-x-hidden bg-paper text-[#1c1a18]">
@@ -145,7 +145,7 @@
                 <span class="hidden font-display text-[13px] font-bold text-white md:inline">Koma Engine</span>
             </a>
 
-            @php($siteLogo = \App\Support\Koma::logo())
+            @php($siteLogo = \App\Support\Koma::logo(cdn: false))
             <a href="{{ url('/') }}" target="_blank" rel="noopener" title="Visit site" aria-label="Visit site" class="flex h-full min-w-0 items-center gap-1.5 px-2.5 hover:bg-[#2c3338] hover:text-white sm:px-3">
                 @if ($siteLogo)
                     {{-- A light backing keeps a dark logo visible on the dark bar. --}}
@@ -282,6 +282,17 @@
                 <main class="flex-1 overflow-x-hidden overflow-y-auto p-4 lg:p-6">
                     <div class="mx-auto max-w-[1180px]">
                         <h1 class="mb-5 min-w-0 truncate font-display text-[22px] font-extrabold tracking-tight lg:text-[24px]">{{ $title ?? 'Dashboard' }}</h1>
+                    {{-- A media move holds the write freeze: say so on every admin page --}}
+                    @if ($mediaPause = app(\App\Media\Migration\MediaWriteFreeze::class)->notice())
+                        <div class="mb-4 rounded-xl border border-[#e4c48f] bg-[#fdf5e6] px-4 py-3 text-[13.5px] leading-6 text-[#5c4217]" role="status" data-testid="media-freeze-banner">
+                            <span class="font-bold">Media changes are paused</span> while media moves to {{ $mediaPause['target'] }}
+                            ({{ \Illuminate\Support\Carbon::createFromTimestamp($mediaPause['since'])->diffForHumans(syntax: \Carbon\CarbonInterface::DIFF_ABSOLUTE) }} so far).
+                            Uploads, page changes, covers, logos, imports, and deletions wait until the move ends; readers are not affected.
+                            @can('manage_settings')
+                                <a href="{{ route('admin.settings', ['tab' => 'media']) }}" class="font-bold underline">Follow the move</a>
+                            @endcan
+                        </div>
+                    @endif
                     @if (session('status'))
                         <div class="mb-4 rounded-xl border border-[oklch(0.7_0.13_150_/_0.3)] bg-[oklch(0.7_0.13_150_/_0.12)] px-4 py-3 text-[13.5px] font-semibold text-[oklch(0.4_0.12_150)]">
                             {{ session('status') }}

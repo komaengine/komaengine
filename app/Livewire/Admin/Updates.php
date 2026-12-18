@@ -18,6 +18,7 @@ use App\Engine\Updates\TestUpdateFeed;
 use App\Engine\Updates\UpdateCheck;
 use App\Engine\Updates\UpdateProgress;
 use App\Engine\Updates\UpdateState;
+use App\Media\MediaStorage;
 use App\Models\User;
 use Illuminate\Foundation\Http\MaintenanceModeBypassCookie;
 use Illuminate\Support\Facades\Cookie;
@@ -220,6 +221,8 @@ class Updates extends Component
             'manifestUrl' => (string) config('koma.updates.manifest_url'),
             'updateGuideUrl' => $updates->updateGuideUrl(),
             'backupGuideUrl' => CoreUpdateEligibility::guideUrl('shared-hosting.md#update-and-rollback'),
+            // The update leaves bucket media alone; the backup copies all of it.
+            'mediaInBucket' => app(MediaStorage::class)->driver() === MediaStorage::S3,
             'recoveryGuideUrl' => CoreUpdateEligibility::guideUrl('recovery.md#finish-or-undo-an-update-by-hand'),
             'eligibility' => $result,
             'feed' => $feedState,

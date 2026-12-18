@@ -4,6 +4,7 @@ namespace App\Livewire\Admin;
 
 use App\Media\ImageProcessingException;
 use App\Media\ImageProcessor;
+use App\Media\Migration\MediaWritesFrozen;
 use App\Models\Chapter;
 use App\Models\Series;
 use App\Publishing\ChapterUploadService;
@@ -268,6 +269,11 @@ class Uploader extends Component
             }
 
             $this->addError('pages', $e->getMessage().' No chapter or page files were kept.');
+
+            return;
+        } catch (MediaWritesFrozen $e) {
+            $this->finalizing = false;
+            $this->addError('pages', $e->getMessage().' Your pages are still here.');
 
             return;
         } catch (Throwable $e) {

@@ -4,6 +4,8 @@ namespace App\Branding;
 
 use App\Engine\Settings\Settings;
 use App\Media\ImageProcessor;
+use App\Media\MediaUrls;
+use App\Media\Migration\MediaWriteFreeze;
 use App\Media\ProcessedImage;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -37,6 +39,8 @@ class SiteBranding
 
     public function storeLogo(UploadedFile $file): void
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->store(self::LOGO, 'logo', $this->images->processLogo(
             $file,
             (int) config('koma.images.branding.logo_max_width', 512),
@@ -46,6 +50,8 @@ class SiteBranding
 
     public function storeIcon(UploadedFile $file): void
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->store(self::ICON, 'icon', $this->images->processIcon(
             $file,
             (int) config('koma.images.branding.icon_size', 512),
@@ -54,28 +60,37 @@ class SiteBranding
 
     public function removeLogo(): void
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->remove(self::LOGO);
     }
 
     public function removeIcon(): void
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->remove(self::ICON);
     }
 
-    /** @return array{path: string, url: string, width: int, height: int, mime: string}|null */
-    public function logo(): ?array
+    /**
+     * The logo, with its URL on the CDN when one is set (MediaUrls); admin
+     * screens pass `cdn: false`.
+     *
+     * @return array{path: string, url: string, width: int, height: int, mime: string}|null
+     */
+    public function logo(bool $cdn = true): ?array
     {
-        return $this->stored(self::LOGO);
+        return $this->stored(self::LOGO, $cdn);
     }
 
     /** @return array{path: string, url: string, width: int, height: int, mime: string}|null */
-    public function icon(): ?array
+    public function icon(bool $cdn = true): ?array
     {
-        return $this->stored(self::ICON);
+        return $this->stored(self::ICON, $cdn);
     }
 
     /** @return array{path: string, url: string, width: int, height: int, mime: string}|null */
-    protected function stored(string $key): ?array
+    protected function stored(string $key, bool $cdn = false): ?array
     {
         $value = $this->settings->get($key);
         $path = is_array($value) ? ($value['path'] ?? null) : null;
@@ -86,7 +101,7 @@ class SiteBranding
 
         return [
             'path' => $path,
-            'url' => route('branding', ['file' => basename($path)]),
+            'url' => app(MediaUrls::class)->branding(basename($path), $cdn),
             'width' => (int) ($value['width'] ?? 0),
             'height' => (int) ($value['height'] ?? 0),
             'mime' => (string) ($value['mime'] ?? ''),

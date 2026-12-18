@@ -85,6 +85,19 @@ return [
         ],
     ],
 
+    'media_migration' => [
+        // Seconds koma:media:migrate waits after pausing media changes, so
+        // an upload that started just before it finishes before the last
+        // copy pass lists the media.
+        'settle_seconds' => 5,
+
+        // Seconds one queued batch of a move started from Settings works
+        // before it saves its progress and queues the next, well under any
+        // queue worker's timeout. A batch that gets nothing done (a bucket
+        // slow to list) gives the next one twice as long.
+        'batch_seconds' => 60,
+    ],
+
     'archives' => [
         'default_schema_version' => 2,
         'imports' => [
@@ -151,7 +164,9 @@ return [
             'max_entry_bytes' => 20971520,
             'max_compression_ratio' => 200,
         ],
-        // The release ZIP: 8,110 entries and 39 MB expanded in 1.2.0.
+        // The release ZIP: 8,824 entries, 45 MB expanded, and 6,921 PHP files
+        // in 1.4.0, which adds the AWS SDK trimmed to S3 (untrimmed it would
+        // be 13,889 entries and 109 MB).
         'core' => [
             'max_entries' => 30000,
             'max_expanded_bytes' => 209715200,

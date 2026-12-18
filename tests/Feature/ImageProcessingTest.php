@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\FailingWritesDisk;
 
 uses(RefreshDatabase::class);
 
@@ -248,7 +249,7 @@ test('series cover storage failure leaves the existing database row and files un
     ]);
     Storage::disk('media')->put($series->cover_path, 'original cover');
     Storage::disk('media')->put($series->cover_thumbnail_path, 'original thumbnail');
-    Storage::disk('media')->put('covers', 'blocks cover directory creation');
+    Storage::set('media', FailingWritesDisk::wrap(Storage::disk('media'), 'covers/'));
 
     Livewire::actingAs($editor)
         ->test(Edit::class, ['series' => $series])

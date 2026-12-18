@@ -23,6 +23,7 @@ use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\Util\CaseInsensitiveArray;
 use Stripe\WebhookSignature;
+use Tests\Support\Buckets;
 
 // Test files load before KomaEngine boots the module, so load its classes and
 // the bundled Stripe SDK here, as the entry file does.
@@ -199,7 +200,8 @@ function savePremiumPlan(): void
  */
 function seedPremiumSite(): stdClass
 {
-    Storage::fake('media');
+    // A local fake, or the S3 test server with KOMA_TEST_MEDIA=s3.
+    Buckets::fakeMedia();
     $site = new stdClass;
 
     $site->series = Series::create(['title' => 'Ink Harbor', 'slug' => 'ink-harbor', 'content_rating' => 'safe', 'is_public' => true]);

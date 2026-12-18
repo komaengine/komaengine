@@ -122,8 +122,9 @@ if ($action === 'create') {
         ]);
     });
 
-    File::ensureDirectoryExists(Storage::disk('media')->path('upgrade'));
-    File::put(Storage::disk('media')->path('upgrade/reader.png'), $mediaBytes);
+    if (! Storage::disk('media')->put('upgrade/reader.png', $mediaBytes)) {
+        throw new RuntimeException('Upgrade fixture media could not be written.');
+    }
     File::ensureDirectoryExists(storage_path('app/private/upgrade'));
     File::put(storage_path('app/private/upgrade/input.txt'), 'upgrade-private-input');
 }
@@ -140,13 +141,16 @@ $comment = Comment::query()
     ->where('commentable_id', $series->id)
     ->firstOrFail();
 
-$media = Storage::disk('media')->path('upgrade/reader.png');
+$mediaDisk = Storage::disk('media');
+$media = $mediaDisk->exists('upgrade/reader.png') ? $mediaDisk->get('upgrade/reader.png') : null;
 $private = storage_path('app/private/upgrade/input.txt');
 
-foreach ([$media, $private] as $path) {
-    if (! is_file($path)) {
-        throw new RuntimeException("Upgrade fixture file is missing: {$path}");
-    }
+if (! is_string($media)) {
+    throw new RuntimeException('Upgrade fixture file is missing: upgrade/reader.png on the media disk');
+}
+
+if (! is_file($private)) {
+    throw new RuntimeException("Upgrade fixture file is missing: {$private}");
 }
 
 $state = [
@@ -198,8 +202,8 @@ $state = [
     ],
     'files' => [
         'media' => [
-            'bytes' => filesize($media),
-            'sha256' => hash_file('sha256', $media),
+            'bytes' => strlen($media),
+            'sha256' => hash('sha256', $media),
         ],
         'private' => [
             'bytes' => filesize($private),

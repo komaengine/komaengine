@@ -19,6 +19,9 @@ namespace App\Engine\Settings;
  * browser, and left untouched when the form posts back the masked placeholder.
  *
  * `depends` hides a field until another field holds one of the listed values.
+ *
+ * `panel` names a block of the tab that renders its own fields, such as the
+ * media tab's bucket storage panel, instead of the generic field list.
  */
 final class SettingsSchema
 {
@@ -405,6 +408,65 @@ final class SettingsSchema
                 'label' => 'JPEG quality', 'suffix' => '1–100', 'default' => 88,
                 'rules' => ['required', 'integer', 'min:1', 'max:100'],
                 'config' => 'koma.images.quality.jpeg',
+            ],
+
+            // Bucket storage (docs/storage.md). The Storage panel renders and
+            // checks these itself; MediaStorage reads them only on a site whose
+            // environment leaves storage to Settings, and the active disk
+            // (media_disk) changes only through the panel's switch.
+            'media_s3_provider' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'select',
+                'label' => 'Provider', 'default' => 'generic',
+                'help' => 'Fills in hints for the fields below. Every provider uses the same driver.',
+                'options' => ['generic' => 'S3-compatible', 'aws' => 'Amazon S3', 'r2' => 'Cloudflare R2', 'b2' => 'Backblaze B2', 'minio' => 'MinIO'],
+                'rules' => ['required', 'in:generic,aws,r2,b2,minio'],
+            ],
+            'media_s3_endpoint' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'text',
+                'label' => 'Endpoint', 'default' => '',
+                'rules' => ['nullable', 'string', 'max:300'],
+            ],
+            'media_s3_region' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'text',
+                'label' => 'Region', 'default' => '',
+                'rules' => ['nullable', 'string', 'max:64'],
+            ],
+            'media_s3_bucket' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'text',
+                'label' => 'Bucket', 'default' => '',
+                'rules' => ['nullable', 'string', 'max:63'],
+            ],
+            'media_s3_prefix' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'text',
+                'label' => 'Prefix', 'default' => '',
+                'help' => 'A folder of the bucket for this site alone, such as komaengine. Empty means the whole bucket.',
+                'rules' => ['nullable', 'string', 'max:512'],
+            ],
+            'media_s3_path_style' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'toggle',
+                'label' => 'Path-style addressing',
+                'help' => 'Sends the bucket name in the path instead of the host name. MinIO and many self-hosted servers need it.',
+                'default' => false, 'rules' => ['boolean'],
+            ],
+            'media_s3_access_key_id' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'text',
+                'label' => 'Access key ID', 'default' => '',
+                'rules' => ['nullable', 'string', 'max:200'],
+            ],
+            'media_s3_secret_access_key' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'storage', 'type' => 'password',
+                'label' => 'Secret access key', 'default' => '', 'secret' => true,
+                'help' => 'Encrypted with the application key (APP_KEY) before it is stored. Leave the mask untouched to keep the saved secret. A site restored with another APP_KEY needs it entered again.',
+                'rules' => ['nullable', 'string', 'max:400'],
+            ],
+
+            // A CDN in front of media that is public to everyone
+            // (docs/storage.md). The Storage panel renders it; MEDIA_CDN_URL
+            // in the environment wins (MediaCdn).
+            'media_cdn_url' => [
+                'tab' => 'media', 'section' => 'Storage', 'panel' => 'cdn', 'type' => 'url',
+                'label' => 'CDN address', 'default' => '',
+                'rules' => ['nullable', 'string', 'max:300'],
             ],
 
             // ---- Permalinks ----

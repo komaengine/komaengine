@@ -4,6 +4,7 @@ namespace App\Livewire\Admin\Chapters;
 
 use App\Media\ImageProcessingException;
 use App\Media\ImageProcessor;
+use App\Media\Migration\MediaWritesFrozen;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
@@ -108,6 +109,10 @@ class Pages extends Component
                 report($e);
             }
 
+            $this->addError("replacementFiles.{$pageId}", $e->getMessage().' The existing page is unchanged.');
+
+            return;
+        } catch (MediaWritesFrozen $e) {
             $this->addError("replacementFiles.{$pageId}", $e->getMessage().' The existing page is unchanged.');
 
             return;

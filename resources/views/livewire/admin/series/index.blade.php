@@ -131,8 +131,8 @@
                             <td class="px-3 py-3">
                                 <a href="{{ route('admin.series.edit', $item) }}" class="flex min-w-0 items-center gap-3">
                                     <span class="flex h-[46px] w-[34px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] font-display text-[12px] font-extrabold text-white/50" style="background: {{ $item->coverGradient() }}">
-                                        @if ($item->coverThumbnailUrl())
-                                            <img src="{{ $item->coverThumbnailUrl() }}" alt="" class="h-full w-full object-cover" loading="lazy">
+                                        @if ($item->coverThumbnailUrl(cdn: false))
+                                            <img src="{{ $item->coverThumbnailUrl(cdn: false) }}" alt="" class="h-full w-full object-cover" loading="lazy">
                                         @else
                                             {{ $item->monogram() }}
                                         @endif

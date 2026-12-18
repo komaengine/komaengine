@@ -55,6 +55,20 @@ Check style with Laravel Pint the same way:
 KOMA_TEST_COMMAND='vendor/bin/pint --test' scripts/test-in-docker.sh
 ```
 
+Bucket storage tests need an S3 server. This starts a throwaway one for the
+run:
+
+```bash
+KOMA_TEST_S3=1 scripts/test-in-docker.sh 8.4 --group=s3
+```
+
+It pulls one pinned image (versitygw, in `scripts/release/image-lock.env`) and
+runs it on a private Docker network with no published port, using credentials
+made up for that run. The containers and the network are removed when the run
+ends, also after Ctrl-C or a failure. No real cloud credentials are ever used.
+Without `KOMA_TEST_S3=1`, bucket tests are skipped with the reason "bucket
+tests need KOMA_TEST_S3=1".
+
 Release and browser checks live in `tests/Release/`. Each builds from a
 committed revision in throwaway containers, for example
 `tests/Release/browser-qa-smoke.sh` for the Chromium, Firefox, and WebKit

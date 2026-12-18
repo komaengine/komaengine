@@ -6,14 +6,20 @@ use App\Engine\Health\Heartbeats;
 use App\Engine\Plugins\PluginRoutes;
 use App\Engine\Settings\SettingsConfigBridge;
 use App\Engine\Updates\TestUpdateFeed;
+use App\Media\MediaStorage;
+use App\Media\PublicMedia;
+use App\Media\UnavailableMediaAdapter;
 use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
+use League\Flysystem\Filesystem;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -22,7 +28,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Rule E's decisions are remembered for one request (or queued job).
+        $this->app->scoped(PublicMedia::class);
     }
 
     /**
@@ -30,6 +37,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The media disk for settings that cannot be used (MediaStorage).
+        Storage::extend(MediaStorage::UNAVAILABLE_DRIVER, function ($app, array $config) {
+            $adapter = new UnavailableMediaAdapter;
+
+            return new FilesystemAdapter(new Filesystem($adapter, $config), $adapter, $config);
+        });
+
         $this->app->make(SettingsConfigBridge::class)->apply();
         TestUpdateFeed::apply();
 

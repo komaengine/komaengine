@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Branding\SiteBranding;
 use App\Media\MediaDelivery;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Serves the site logo and icon. File names carry a content hash, so a
@@ -18,7 +18,7 @@ class BrandingController extends Controller
         'jpg' => 'image/jpeg',
     ];
 
-    public function __invoke(string $file, MediaDelivery $media): BinaryFileResponse
+    public function __invoke(string $file, MediaDelivery $media): Response
     {
         return $media->immutableFile(
             SiteBranding::DIRECTORY.'/'.$file,

@@ -23,7 +23,9 @@ class ProtectMediaStorageCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info("Protected media storage is ready ({$count} file(s) migrated).");
+        $this->info($storage->usesBucket()
+            ? 'Media is kept in a bucket; there is no legacy public media to move.'
+            : "Protected media storage is ready ({$count} file(s) migrated).");
 
         return self::SUCCESS;
     }

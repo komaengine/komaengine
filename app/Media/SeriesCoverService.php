@@ -2,6 +2,7 @@
 
 namespace App\Media;
 
+use App\Media\Migration\MediaWriteFreeze;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -18,6 +19,8 @@ class SeriesCoverService
         float $centerY,
         float $zoom,
     ): PreparedCover {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $processed = $this->images->processCover($file, $centerX, $centerY, $zoom);
         $directory = 'covers/'.Str::uuid();
         $coverPath = $directory.'/cover.'.$processed->cover->extension;

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Media\MediaUrls;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -26,14 +27,13 @@ class Page extends Model
         return $this->belongsTo(Chapter::class);
     }
 
-    public function url(): string
+    /**
+     * The page image's URL: on the CDN when one is set and the page is
+     * public to everyone, else this site's (MediaUrls). Admin screens pass
+     * `cdn: false`.
+     */
+    public function url(bool $cdn = true): string
     {
-        $this->loadMissing('chapter.series');
-
-        return route('media.page', [
-            'series' => $this->chapter->series,
-            'chapter' => $this->chapter,
-            'page' => $this,
-        ]);
+        return app(MediaUrls::class)->page($this, $cdn);
     }
 }

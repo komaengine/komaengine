@@ -104,6 +104,26 @@ Temporary archive workspaces and retained sources are handled differently:
   checks. A filesystem stage may be the only matching partner of an already
   restored database; age alone cannot justify removing it.
 
+## Sites with media in a bucket
+
+A full-site backup of a bucket site holds a full copy of the bucket's media,
+so plan the server's backup space and the receiver's retention for the
+whole prefix each time, as for a local site. Each backup downloads every
+object once; a provider that charges for downloads (egress) bills for every
+capture, and a large prefix takes time to copy (allow up to 5 minutes for
+any one object). The capture is still one quiesced window: keep workers and
+the scheduler stopped until it ends.
+
+Provider-side versioning or replication is worth having between captures,
+but it is not a substitute for a verified full-site backup: only the backup
+couples the media with the database that names it.
+
+A restore puts the media into the new site's own folder by default. To keep
+the copy on a bucket, restore into a new, empty prefix; never into the
+source site's prefix, which the restore refuses. An interrupted bucket
+restore leaves a partly written prefix: use a new one for the retry. See
+[restoring media into a bucket](install/recovery.md#restoring-media-into-a-bucket).
+
 ## Built-in safety measures
 
 | Area | Behavior | Remaining limit |
@@ -112,6 +132,7 @@ Temporary archive workspaces and retained sources are handled differently:
 | Retry dispatch | First intake and retry both return an import to a failed, retryable state when no job can be queued. Intake keeps every upload before recording any, then records them in one short transaction | A row left queued by a database failure at that same moment has no screen action |
 | Archive limits | At most 100 genres, 1,000 tags, and 5,000 chapters per manifest, and no more media than the ZIP entry limit allows, checked before per-record validation. Export applies the same counts | None known |
 | Restore safety | Restore fails closed. Once the database load has begun, a failure states whether the database is partly or fully loaded and that it must not be reused. Staging left by a killed restore is reported and refused, never removed or reused | No resume: provision a new empty database and target |
+| Bucket media | A bucket site's backup fails closed on any listing or read error, an unsafe object name, or a page, cover, or branding file the database names but the bucket lacks. A bucket restore needs an empty prefix, checks every upload by reading it back, and says when a prefix is partly written | Objects nothing in the database names (such as a plugin's files) are copied but cannot be checked; a partly written prefix is left for you to remove |
 | Log bounds | Compose services use Docker's rotating `local` driver at 10 MB × 5 files each. The flat-file template keeps daily log files for 14 days | Daily files bound age, not size; watch disk space |
 | Archive leftovers | `koma:archive-temp:clean`, described above | Not scheduled; running it is an operator action |
 
@@ -152,6 +173,35 @@ over a live site to test.
    That is your measured data-loss interval and recovery time for that data
    size.
 
+On a site with media in a bucket, the same steps apply, with these
+additions:
+
+- **Step 1:** also record the provider, region, and the prefix's object
+  count and size, and the provider's price for downloads (egress) and
+  requests. The backup downloads every object, and a bucket restore
+  uploads every object and reads it back, so each drill is billed for
+  about two downloads of the whole prefix plus the upload requests.
+- **Step 2:** the capture takes as long as downloading the prefix, and
+  the backup folder (and its encrypted copy) needs room for all of it.
+  Workers and the scheduler stay stopped until it ends.
+- **Step 5:** restore the media either into the new root (the default,
+  for a receiver without a bucket) or into a **new, empty prefix made for
+  the drill**, never the source site's prefix (the restore refuses it,
+  and any prefix that holds files). For a bucket target, write a
+  credentials file of `MEDIA_S3_*` lines for the drill prefix: an
+  absolute path, mode 0600, owned by the user running the restore, kept
+  out of the backup and the restored root, and removed after the drill. A
+  key limited to the drill prefix, if the provider offers one, keeps a
+  mistake away from the live media. Give the restored site the drill
+  prefix's `MEDIA_S3_*` values before it first starts, then confirm that
+  the operational doctor reports the bucket ready and that sampled pages
+  and covers are served with the SHA-256 they had on the source.
+- **Step 6:** time the bucket upload separately; it grows with the
+  prefix. If the restore is interrupted, use another new prefix for the
+  retry: a partly written one is refused.
+- **Afterwards:** delete the drill prefix and its objects with the
+  provider's tools, and the restored root and database as for any drill.
+
 ## What has been tested
 
 Before the first release, the backup, verify, and restore commands were proven
@@ -161,5 +211,18 @@ and rollback drills from an earlier pre-release build. One real cross-machine dr
 small MariaDB site from a separate Ubuntu server: about 102 seconds, 88 of them
 provisioning the matching release, for a 461 KB site with no manga media.
 
-Those numbers describe that drill only. They are not a recovery-time or
+For 1.4, a release check drills a site with media in a bucket, on SQLite
+and on MariaDB, against a throwaway S3-compatible test server on the same
+Docker host: back up and verify (also with the 1.3.1 release's verifier),
+delete the media and the catalog, restore into a new root and a new
+prefix, restore with local media, back that copy up and restore it into
+another prefix, and kill a restore during its upload. With about 1 GB of
+media (1,004 objects, about 1 MB each) on SQLite, the backup took 22
+seconds, its verification 7, the bucket restore (upload and read-back) 34,
+and the restore with local media 23. The test server shared the machine,
+so there was no network transfer and no egress charge: over the internet,
+expect a backup to take at least as long as downloading the prefix, and a
+bucket restore as long as uploading it and downloading it again.
+
+Those numbers describe those drills only. They are not a recovery-time or
 data-loss commitment, and no production-scale timing exists. Measure your own.

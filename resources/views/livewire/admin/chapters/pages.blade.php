@@ -75,7 +75,7 @@
                 </div>
 
                 <div class="flex h-72 items-center justify-center bg-paper p-3">
-                    <img src="{{ $page->url() }}" alt="Page {{ $page->sort_order }} thumbnail" class="max-h-full max-w-full rounded-lg object-contain shadow-sm" loading="lazy">
+                    <img src="{{ $page->url(cdn: false) }}" alt="Page {{ $page->sort_order }} thumbnail" class="max-h-full max-w-full rounded-lg object-contain shadow-sm" loading="lazy">
                 </div>
 
                 <div class="space-y-3 p-3.5">

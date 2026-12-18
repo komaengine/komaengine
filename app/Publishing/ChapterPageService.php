@@ -3,6 +3,7 @@
 namespace App\Publishing;
 
 use App\Media\ImageProcessor;
+use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Support\Facades\Hook;
@@ -74,6 +75,8 @@ class ChapterPageService
 
     public function replace(Chapter $chapter, Page $page, UploadedFile $replacement): Page
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->assertBelongsToChapter($chapter, $page);
 
         Validator::make(
@@ -139,6 +142,8 @@ class ChapterPageService
      */
     public function delete(Chapter $chapter, Page $page): Collection
     {
+        app(MediaWriteFreeze::class)->assertWritable();
+
         $this->assertBelongsToChapter($chapter, $page);
 
         [$deletedPage, $remainingPages] = DB::transaction(function () use ($chapter, $page) {
