@@ -108,11 +108,13 @@ class PluginDirectory extends Component
         $entries = array_values(array_filter($entries, fn (array $entry) => $entry['type'] === 'plugin'
             && ($search === '' || str_contains(Str::lower($entry['name'].' '.$entry['description']), $search))));
 
+        // A plugin this site's KomaEngine or PHP cannot run is not listed at all.
+        $entries = array_values(array_filter($entries, fn (array $entry) => ExtensionCompatibility::evaluate($entry)['compatible']));
+
         return ['entries' => array_map(function (array $entry) use ($installed, $bundled, $plugins) {
             $current = $installed[$entry['slug']] ?? null;
-            $compatibility = ExtensionCompatibility::evaluate($entry);
 
-            return $entry + $compatibility + [
+            return $entry + [
                 'state' => match (true) {
                     in_array($entry['slug'], $bundled, true) => 'bundled',
                     $current === null => 'available',
@@ -136,7 +138,6 @@ class PluginDirectory extends Component
             'entries' => $directory['entries'],
             'directoryError' => $directory['error'],
             'maxKb' => (int) config('koma.extensions.upload_max_kb', 51200),
-            'komaVersion' => config('koma.version'),
             'pluginCount' => count($plugins->all()),
             'hookCount' => count(config('koma.hooks', [])),
             'uploaded' => session('plugin_upload'),

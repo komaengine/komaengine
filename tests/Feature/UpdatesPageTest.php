@@ -92,7 +92,7 @@ test('an administrator confirms the update, which requests it and lets them thro
         ->assertSeeHtml('data-testid="current-version">1.3.0<')
         ->assertSeeHtml('data-testid="update-status" data-status="available"')
         ->assertSee('KomaEngine 1.3.1 is available.')
-        ->assertSee('Before it switches, KomaEngine keeps 1.3.0 and a copy of the database, and goes back to them by itself if 1.3.1 fails its checks.')
+        ->assertSee('If 1.3.1 fails its checks, KomaEngine rolls back to 1.3.0 and restores the database.')
         ->assertSeeHtml('data-testid="update-now"')
         ->assertDontSeeHtml('data-testid="update-problems"')
         ->assertDontSeeHtml('data-testid="update-confirm"')
@@ -269,7 +269,7 @@ test('the progress panel says where an update under way is, in plain words and a
         ->assertSeeHtml('data-testid="update-progress-bar" data-rolling-back="'.($rollingBack ? 'true' : 'false').'"')
         ->assertSeeHtml('role="progressbar"')
         ->assertSeeHtml('aria-valuenow="'.$percent.'"')
-        ->assertSeeHtml('style="width: '.max(2, $percent).'%"')
+        ->assertSeeHtml('style="width: '.max(6, $percent).'%"')
         ->assertDontSee('Show steps')
         ->assertDontSeeHtml('data-testid="update-progress-steps"')
         ->assertDontSeeHtml('data-testid="update-status"')
@@ -280,8 +280,10 @@ test('the progress panel says where an update under way is, in plain words and a
     }
 
     in_array($phase, ['requested', 'staged'], true) ? $page->assertSee('Cancel the update') : $page->assertDontSee('Cancel the update');
+    // The bar's stripes move while the updater works, and stop once rolling back has stopped.
+    end($steps) === 'rollback_stopped' ? $page->assertDontSeeHtml('koma-progress-working') : $page->assertSeeHtml('koma-progress-working');
 })->with([
-    'requested' => ['requested', ['requested'], [], ['Update to 1.3.1 requested', 'The scheduler starts it within a minute.', 'Last step:', 'Update requested'], 0],
+    'requested' => ['requested', ['requested'], [], ['Update to 1.3.1 requested', 'The scheduler starts it within a minute.', 'Current step:', 'Update requested'], 0],
     'staging' => ['staging', ['requested', 'staging', 'checked', 'downloaded'], [], ['Getting 1.3.1 ready', 'The site keeps running.', 'Downloaded the release and checked its signed fingerprint'], 10],
     'staged' => ['staged', ['requested', 'staging', 'verified', 'planned', 'staged'], [], ['1.3.1 is ready', 'You can still cancel.', 'Ready to switch'], 27],
     'switching' => ['switching', ['staged', 'switching', 'checked_again', 'queue_restart', 'maintenance_on', 'snapshot'], [], ['Switching to 1.3.1', 'The site is in maintenance; you can still see it.', 'Copying the database'], 43],
@@ -402,7 +404,7 @@ test('the history lists the ten most recent updates, newest first, each with its
         ->and(substr_count(substr($html, strpos($html, 'data-testid="update-history"')), 'data-testid="update-steps"'))->toBe(10);
 });
 
-test('the wording names every request KomaEngine makes and how updates are installed', function () {
+test('the wording names every request KomaEngine makes and leaves the update policy to the docs', function () {
     Livewire::actingAs($this->admin)->test(Updates::class)
         ->assertDontSee('never updates itself')
         ->assertDontSeeHtml('data-testid="update-notice"')
@@ -412,9 +414,9 @@ test('the wording names every request KomaEngine makes and how updates are insta
         ->assertSeeInOrder(['Update checks', 'Check now', 'Check again', 'and the signed directory when plugins or themes from it are installed.',
             'the manifest again, and the release ZIP it names, from komaengine.com/downloads/.', 'Add new'])
         ->assertSee('deletes its logs after 14 days.')
-        ->assertSee('KomaEngine installs an update only when an administrator starts it on this page,')
-        ->assertSee('or, if automatic patch updates are on, a patch release on its own.')
-        ->assertSee('goes back to the current version by itself if the new one fails its checks.')
+        // The policy is explained at komaengine.com/docs/#updates, not on this page.
+        ->assertDontSeeHtml('data-testid="updating-policy"')
+        ->assertDontSee('KomaEngine installs an update only when an administrator starts it')
         ->assertSee('Daily update checks are off.')
         ->assertSee('Enable update checks');
 });

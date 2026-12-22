@@ -34,22 +34,12 @@
                         <p class="mt-0.5 text-[11.5px] text-faint">By {{ $entry['author'] ?: 'KomaEngine' }}</p>
                         <p class="mt-3 flex-1 text-[13px] leading-5 text-[#57524c]">{{ $entry['description'] ?: 'No description provided.' }}</p>
 
-                        <div class="mt-3 flex flex-wrap gap-2 font-mono text-[10.5px] text-muted">
-                            <span class="border border-line bg-[#faf8f6] px-2 py-1">Koma &gt;= {{ $entry['requires']['koma'] }}</span>
-                            @if ($entry['requires']['php'] ?? null)
-                                <span class="border border-line bg-[#faf8f6] px-2 py-1">PHP &gt;= {{ $entry['requires']['php'] }}</span>
-                            @endif
-                        </div>
-                        @foreach ($entry['issues'] as $issue)
-                            <p class="mt-2 text-[12px] font-semibold text-koma">{{ $issue }}</p>
-                        @endforeach
 
                         <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
                             @if ($entry['state'] === 'bundled')
                                 <span class="text-[12px] font-bold text-muted">Bundled with KomaEngine</span>
                             @elseif ($entry['state'] === 'available')
                                 <button type="button" wire:click="install('{{ $entry['slug'] }}')" wire:loading.attr="disabled"
-                                    @disabled(! $entry['compatible'])
                                     class="h-9 min-w-[104px] bg-koma px-4 text-[12.5px] font-bold text-white hover:bg-koma-hover disabled:cursor-not-allowed disabled:bg-line-soft disabled:text-faint">
                                     <span wire:loading.remove wire:target="install('{{ $entry['slug'] }}')">Install</span>
                                     <span wire:loading wire:target="install('{{ $entry['slug'] }}')">Installing…</span>
@@ -57,7 +47,6 @@
                             @elseif ($entry['state'] === 'update')
                                 <span class="text-[12px] text-muted">Version {{ $entry['installed_version'] }} installed</span>
                                 <button type="button" wire:click="updatePlugin('{{ $entry['slug'] }}')" wire:loading.attr="disabled"
-                                    @disabled(! $entry['compatible'])
                                     class="h-9 min-w-[104px] bg-koma px-4 text-[12.5px] font-bold text-white hover:bg-koma-hover disabled:cursor-not-allowed disabled:bg-line-soft disabled:text-faint">
                                     Update to {{ $entry['version'] }}
                                 </button>
@@ -74,7 +63,7 @@
                     </article>
                 @empty
                     <div class="border border-dashed border-line bg-white px-6 py-12 text-center text-sm text-faint lg:col-span-2">
-                        {{ trim($search) === '' ? 'The directory lists no plugins yet.' : 'No plugin matches that search.' }}
+                        {{ trim($search) === '' ? 'The directory has no plugins for this version of KomaEngine yet.' : 'No plugin matches that search.' }}
                     </div>
                 @endforelse
             </div>

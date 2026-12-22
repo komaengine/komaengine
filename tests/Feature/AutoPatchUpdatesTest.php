@@ -168,6 +168,8 @@ test('the Updates page offers the setting only with checks on and the site eligi
     Livewire::actingAs($this->admin)->test(Updates::class)
         ->assertSeeHtml('data-testid="auto-patches"')
         ->assertSee('Patch releases of 1.3 can install automatically at 03:00 ('.config('app.timezone').'); minor and major releases always wait for you.')
+        // It sits with the daily update checks at the bottom, after the update history.
+        ->assertSeeHtmlInOrder(['data-testid="update-status"', 'data-testid="update-checks"', 'Daily update checks are on.', 'data-testid="auto-patches"', 'data-testid="outbound-requests"'])
         ->assertSee('Turn on automatic patch updates')
         ->call('enableAutoPatches')
         ->assertSee('Automatic patch updates are on.')

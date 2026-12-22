@@ -63,7 +63,7 @@ checkout, use the `docker-compose.yml` from the same release, set the image in
 the Docker env file, and pull instead of building:
 
 ```dotenv
-KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.4.0
+KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.4.1
 ```
 
 ```bash
@@ -72,7 +72,7 @@ docker compose --env-file ../koma.docker.env up -d --no-build --wait
 ```
 
 Use an exact version, never `latest`. Adding the digest from the release notes
-(`ghcr.io/komaengine/komaengine:1.4.0@sha256:…`) makes the reference
+(`ghcr.io/komaengine/komaengine:1.4.1@sha256:…`) makes the reference
 unchangeable, and [the supply-chain guide](../SUPPLY_CHAIN.md) shows how to
 verify the image's signature first. The `KOMA_RELEASE_*` values only apply to
 local builds and can stay at their defaults.
@@ -139,7 +139,11 @@ worker, and scheduler all mount it, so an installed extension survives
 `up -d --build` and image updates; the entrypoint creates the folders for
 `www-data`. The scheduler starts a fresh `schedule:run` every minute and
 workers restart when a plugin is enabled or disabled, so both pick up the
-change without a restart of their own.
+change without a restart of their own. A plugin copied by hand into a
+container's `plugins/` folder is in that container only: it must be present
+in every container (app, worker, and scheduler). A container without it
+disables it for the whole site; one that guards access, such as Premium
+Chapters, stays enabled, and that container closes every chapter instead.
 
 Container uploads are configured for a 512 MB file and 520 MB POST body. Keep
 `KOMA_SESSION_SECURE_COOKIE=true` behind HTTPS. Application logs go to container

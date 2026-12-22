@@ -78,6 +78,14 @@ class Settings extends Component
     public ?array $storageTest = null;
 
     /**
+     * The Provider choice on the Storage panel. Empty is "Disabled (local
+     * storage)": offered only while media is on the local disk and no bucket
+     * is saved, and it hides the bucket form until a provider is picked.
+     * A choice fills values.media_s3_provider, which only sets the hints.
+     */
+    public string $storageProvider = '';
+
+    /**
      * The move reviewed before it starts: where from and to, counts, bytes,
      * the estimate, and when the queue was pinged. Locked, so only the
      * server sets it.
@@ -120,14 +128,56 @@ class Settings extends Component
             // the deployment's config/env already has, so opening the form and
             // saving it cannot silently overwrite a working .env value with a
             // schema default.
-            $fallback = $defaults[$key] ?? null;
-
-            if (isset($field['config']) && ! $settings->has($key)) {
-                $fallback = config($field['config'], $fallback) ?? $fallback;
-            }
-
-            $this->values[$key] = $settings->get($key, $fallback);
+            $this->values[$key] = $this->savedValue($settings, $key, $field, $defaults);
         }
+
+        if ($this->tab === 'media') {
+            $this->storageProvider = $this->bucketOptional($settings)
+                ? '' : (string) ($this->values[MediaStorage::PROVIDER_SETTING] ?? 'generic');
+        }
+    }
+
+    /**
+     * A field's value as saved, or what the deployment's config has for a
+     * config-backed field that has never been saved.
+     *
+     * @param  array<string, mixed>  $field
+     * @param  array<string, mixed>  $defaults
+     */
+    protected function savedValue(SettingsStore $settings, string $key, array $field, array $defaults): mixed
+    {
+        $fallback = $defaults[$key] ?? null;
+
+        if (isset($field['config']) && ! $settings->has($key)) {
+            $fallback = config($field['config'], $fallback) ?? $fallback;
+        }
+
+        return $settings->get($key, $fallback);
+    }
+
+    /**
+     * Whether the Storage panel may offer "Disabled (local storage)": the
+     * Settings choose storage, media is on the local disk, no move is
+     * unfinished, and no bucket value has been saved.
+     */
+    protected function bucketOptional(SettingsStore $settings): bool
+    {
+        if (MediaStorage::managedBy() !== MediaStorage::SETTINGS || ! app(MediaStorage::class)->isLocal()) {
+            return false;
+        }
+
+        $status = app(MediaMigrationRunner::class)->status();
+        if ($status !== null && ! $status['finished']) {
+            return false;
+        }
+
+        foreach (['media_s3_bucket', 'media_s3_endpoint', 'media_s3_access_key_id'] as $key) {
+            if (trim((string) $settings->get($key, '')) !== '') {
+                return false;
+            }
+        }
+
+        return ! $settings->hasSecret('media_s3_secret_access_key');
     }
 
     public function save(SettingsStore $settings): void
@@ -514,6 +564,44 @@ class Settings extends Component
     {
         return 'This site runs queued work inside the web request (QUEUE_CONNECTION=sync), where a long move would be cut off. Use php artisan koma:media:migrate '
             .$option.' instead.';
+    }
+
+    /**
+     * Picking a provider opens the bucket form with its preset; picking
+     * "Disabled (local storage)" closes it and drops the bucket values typed
+     * since the last save, so saving the tab stores none of them.
+     */
+    public function updatedStorageProvider(mixed $value): void
+    {
+        $settings = app(SettingsStore::class);
+        if (MediaStorage::managedBy() !== MediaStorage::SETTINGS) {
+            return;
+        }
+
+        $value = (string) $value;
+        $providers = array_keys((array) SettingsSchema::fields()[MediaStorage::PROVIDER_SETTING]['options']);
+
+        if ($value === '' && $this->bucketOptional($settings)) {
+            $defaults = SettingsSchema::defaults();
+            foreach (self::storageKeys() as $key) {
+                $this->values[$key] = in_array($key, SettingsSchema::secretKeys(), true)
+                    ? ($settings->hasSecret($key) ? self::SECRET_PLACEHOLDER : '')
+                    : $this->savedValue($settings, $key, SettingsSchema::fields()[$key], $defaults);
+            }
+            $this->resetErrorBag(array_map(fn (string $key) => 'values.'.$key, self::storageKeys()));
+            $this->storageTest = null;
+
+            return;
+        }
+
+        if (! in_array($value, $providers, true)) {
+            $this->storageProvider = (string) ($this->values[MediaStorage::PROVIDER_SETTING] ?? 'generic');
+
+            return;
+        }
+
+        $this->values[MediaStorage::PROVIDER_SETTING] = $value;
+        $this->values = MediaStorage::applyPreset($value, $this->values);
     }
 
     /**
@@ -1001,6 +1089,9 @@ class Settings extends Component
             ];
         }
 
+        // "Disabled (local storage)" while no bucket is saved; the form opens once a provider is picked.
+        $optional = $managedBy === MediaStorage::SETTINGS && $this->bucketOptional(app(SettingsStore::class));
+
         $cdn = null;
         if (MediaCdn::fromEnvironment()) {
             $address = trim((string) config('filesystems.media_cdn_url'));
@@ -1017,10 +1108,9 @@ class Settings extends Component
             'switch' => $switch,
             'migration' => $migration,
             'hints' => MediaStorage::PROVIDER_HINTS[$this->values[MediaStorage::PROVIDER_SETTING] ?? 'generic'] ?? MediaStorage::PROVIDER_HINTS['generic'],
+            'bucket_optional' => $optional,
+            'bucket_open' => ! $optional || $this->storageProvider !== '',
             'used_bytes' => $used,
-            'php_upload' => ini_get('upload_max_filesize'),
-            'php_post' => ini_get('post_max_size'),
-            'php_memory' => ini_get('memory_limit'),
         ];
     }
 
@@ -1061,7 +1151,7 @@ class Settings extends Component
             'to' => $to,
             'target_ready' => $targetReady,
             'target_hint' => $managedBy === MediaStorage::SETTINGS
-                ? 'Save complete bucket settings above first; the move uses the saved values.'
+                ? 'The button will enable after you test and save your bucket settings. It will move your current local media to the new provider.'
                 : 'Set the MEDIA_S3_* values in the server environment while MEDIA_DISK_DRIVER is still local, and restart KomaEngine. See docs/storage.md.',
             'sync_queue' => $this->queueRunsInRequest(),
             'worker' => $worker,

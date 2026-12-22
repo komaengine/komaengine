@@ -152,13 +152,16 @@ test('a full-site backup keeps the module\'s data and still verifies once the mo
     $restored = null;
 
     // Removed by hand while still listed as enabled: KomaEngine boots
-    // without it, says why, and the backup still verifies.
+    // without it and says why. It guards access, so it stays enabled and
+    // every chapter stays closed until staff disable it or put it back,
+    // and the backup still verifies.
     File::deleteDirectory($this->plugins.'/premium-chapters');
     app()->forgetInstance(PluginManager::class);
     app(PluginManager::class)->boot();
 
     expect(app(PluginManager::class)->failures()['premium-chapters']['message'] ?? null)->toBe('The plugin manifest could not be found.')
-        ->and(app(PluginManager::class)->isEnabled('premium-chapters'))->toBeFalse()
+        ->and(app(PluginManager::class)->isEnabled('premium-chapters'))->toBeTrue()
+        ->and(array_keys(app(PluginManager::class)->failedGuards()))->toBe(['premium-chapters'])
         ->and(app(PluginManager::class)->migrationPaths())->toBe([])
         ->and(app(SiteBackupVerifier::class)->verify($backupPath)->manifest)->toBe($backup->manifest)
         ->and(Artisan::call('migrate', ['--force' => true]))->toBe(0);

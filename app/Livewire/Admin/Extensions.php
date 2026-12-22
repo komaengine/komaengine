@@ -224,6 +224,7 @@ class Extensions extends Component
                 ],
                 $plugins->rejected(),
             ) : [],
+            'missingGuards' => $this->tab === 'plugins' ? $plugins->missingGuards() : [],
             'plugins' => $this->tab !== 'themes' ? array_values(array_map(
                 fn (array $plugin) => $plugin + [
                     'pending_migrations' => $plugin['enabled'] ? count($plugins->pendingMigrations($plugin['slug'])) : 0,
@@ -241,7 +242,6 @@ class Extensions extends Component
                 'plugins' => config('koma.hooks', []),
                 default => [],
             },
-            'komaVersion' => config('koma.version'),
         ]);
     }
 }

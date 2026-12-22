@@ -848,8 +848,10 @@ open every chapter it locks. Declare that your plugin guards access in
   chapters by its rules again, with nothing to do on the Plugins screen. The
   failure stays listed there until staff clear it.
 - **Disabling it** on the Plugins screen opens the chapters it restricted to
-  everyone, as for any disabled plugin. So does removing its folder: Koma
-  then cannot read the manifest and disables the plugin.
+  everyone, as for any disabled plugin. Removing its folder does not: Koma
+  records that an enabled plugin guards access, so a process that cannot
+  find its manifest keeps it enabled and closes every chapter too. The
+  Plugins screen then lists it under "Not loaded", with a Disable button.
 - **Each process decides for itself.** A failure in a queue worker or an
   artisan command closes nothing in web requests that start the plugin
   cleanly.
@@ -977,7 +979,7 @@ A bundled plugin is a directory under `plugins/`:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.4.0
+  FROM ghcr.io/komaengine/komaengine:1.4.1
   COPY reading-note /var/www/html/plugins/reading-note
   ```
 

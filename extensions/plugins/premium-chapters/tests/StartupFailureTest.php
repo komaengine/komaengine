@@ -145,6 +145,38 @@ test('a module that fails to start stays enabled and closes every chapter until 
     'in boot()' => ['boot', 'Intentional Premium Chapters boot failure.'],
 ]);
 
+test('a process that cannot find the module keeps paid chapters closed to guests instead of disabling it', function () {
+    // A container without the module's folder, as when it was copied by hand
+    // into another container only.
+    config(['koma.paths.installed_plugins' => base_path('extensions/no-plugins-here')]);
+    $plugins = startPremiumChapters();
+
+    expect($plugins->isEnabled('premium-chapters'))->toBeTrue()
+        ->and(app(Settings::class)->get('enabled_plugins'))->toBe(['premium-chapters'])
+        ->and($plugins->failedGuards())->toBe([
+            'premium-chapters' => ['stage' => 'loading', 'message' => 'The plugin manifest could not be found.'],
+        ]);
+
+    $image = route('media.page', [$this->site->series, $this->site->paid, $this->site->pages[0]]);
+    $this->get(premiumReaderUrl($this->site->paid))
+        ->assertForbidden()
+        ->assertSee('This chapter cannot be opened right now. Please try again later.')
+        ->assertDontSee('/pages/', false);
+    $this->get($image)->assertNotFound();
+    expect(app(ChapterAccess::class)->decide($this->site->paid, null, ChapterAccess::READER)->deniedBy())
+        ->toBe('premium-chapters');
+
+    // A container that has the folder sells the paid chapter again.
+    config(['koma.paths.installed_plugins' => base_path('extensions/plugins')]);
+    $plugins = startPremiumChapters();
+
+    expect($plugins->isEnabled('premium-chapters'))->toBeTrue()
+        ->and($plugins->failedGuards())->toBe([]);
+    $this->get(premiumReaderUrl($this->site->paid))->assertForbidden()->assertSee('Sign in to buy this chapter for USD 1.99.');
+    $this->get($image)->assertNotFound();
+    $this->get(premiumReaderUrl($this->site->free))->assertOk();
+});
+
 test('Buy starts no Checkout while the module fails to start', function () {
     $stripe = routedStripe();
 

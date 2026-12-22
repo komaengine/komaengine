@@ -90,15 +90,6 @@
 
                         <p class="mt-4 min-h-10 text-[13.5px] leading-5 text-[#57524c]">{{ $theme['description'] ?: 'No description provided.' }}</p>
 
-                        <div class="mt-4 flex flex-wrap gap-2 font-mono text-[10.5px] text-muted">
-                            @if ($theme['requires']['koma'])
-                                <span class="border border-line bg-[#faf8f6] px-2 py-1">Koma &gt;= {{ $theme['requires']['koma'] }}</span>
-                            @endif
-                            @if ($theme['requires']['php'])
-                                <span class="border border-line bg-[#faf8f6] px-2 py-1">PHP &gt;= {{ $theme['requires']['php'] }}</span>
-                            @endif
-                        </div>
-
                         @foreach ($theme['issues'] as $issue)
                             <p class="mt-3 text-[12px] font-semibold text-koma">{{ $issue }}</p>
                         @endforeach
@@ -249,10 +240,6 @@
                                 <p class="mt-1 text-[11px] leading-4 text-muted">{{ $issue }}</p>
                             @endforeach
                         @endif
-                        <div class="mt-2 font-mono text-[10px] leading-4 text-faint">
-                            @if ($plugin['requires']['koma']) Koma &gt;= {{ $plugin['requires']['koma'] }}<br> @endif
-                            @if ($plugin['requires']['php']) PHP &gt;= {{ $plugin['requires']['php'] }} @endif
-                        </div>
                     </div>
 
                     <div class="flex flex-wrap items-start justify-end gap-2">
@@ -283,9 +270,24 @@
             @endforelse
         </div>
 
-        @if ($rejectedPlugins !== [])
+        @if ($rejectedPlugins !== [] || $missingGuards !== [])
             <section class="border border-line bg-white" data-testid="plugins-not-loaded">
                 <h2 class="border-b border-line bg-[#faf8f6] px-5 py-3 text-[10.5px] font-extrabold uppercase text-muted">Not loaded</h2>
+                @foreach ($missingGuards as $slug => $failure)
+                    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-3 last:border-b-0" wire:key="plugin-missing-{{ $slug }}" data-testid="plugin-missing-{{ $slug }}">
+                        <div class="min-w-0">
+                            <div class="font-mono text-[12px] font-bold">{{ $slug }}</div>
+                            <p class="mt-1 text-[12.5px] leading-5 text-[#6d3329]">{{ $failure['message'] }}</p>
+                            <p class="mt-1 text-[12px] font-bold text-koma">This plugin is enabled and guards chapter access, so every chapter is closed until it loads again. Put its folder back (in every container, if it was copied in by hand), or disable it to open the chapters it restricts to everyone.</p>
+                        </div>
+                        <button type="button"
+                            wire:click="togglePlugin(@js($slug))"
+                            wire:loading.attr="disabled"
+                            class="h-9 min-w-[104px] border border-line bg-white px-4 text-[12.5px] font-bold hover:border-koma hover:text-koma">
+                            Disable
+                        </button>
+                    </div>
+                @endforeach
                 @foreach ($rejectedPlugins as $rejected)
                     <div class="border-b border-line px-5 py-3 last:border-b-0" wire:key="plugin-rejected-{{ $loop->index }}">
                         <div class="font-mono text-[12px] font-bold">{{ $rejected['source'] === 'installed' ? 'storage/app/extensions/plugins' : 'plugins' }}/{{ $rejected['folder'] }}</div>

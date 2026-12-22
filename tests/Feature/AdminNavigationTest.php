@@ -101,9 +101,8 @@ test('updates screen is restricted to administrators and describes its current s
         ->get(route('admin.updates'))
         ->assertOk()
         ->assertSee('Current version:')
-        ->assertSee('Enable update checks')
-        ->assertSee('KomaEngine installs an update only when an administrator starts it on this page,')
-        ->assertSee('or, if automatic patch updates are on, a patch release on its own.');
+        ->assertSee('Daily update checks are off.')
+        ->assertSee('Enable update checks');
 
     $editor = User::factory()->create();
     $editor->assignRole('Editor');

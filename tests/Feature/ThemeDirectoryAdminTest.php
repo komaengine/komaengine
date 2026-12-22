@@ -109,6 +109,29 @@ test('Add new shows a server-fetched preview, installs the theme, and activates 
         ->assertSeeHtml('data-testid="theme-source-paper-moon">From the directory<');
 });
 
+test('Add new lists only the themes this site can run, without requirement chips', function () {
+    $this->directory->publish([
+        ['type' => 'theme', 'slug' => 'paper-moon', 'version' => '1.0.0', 'zip' => themeZip($this)],
+        ['type' => 'theme', 'slug' => 'far-future', 'version' => '1.0.0', 'zip' => themeZip($this), 'requires' => ['koma' => '99.0.0']],
+        ['type' => 'theme', 'slug' => 'new-php', 'version' => '1.0.0', 'zip' => themeZip($this), 'requires' => ['koma' => '0.1.0', 'php' => '99.0.0']],
+    ]);
+
+    Livewire::actingAs($this->admin)->test(ThemeDirectory::class, ['tab' => 'add'])
+        ->assertSeeHtml('data-testid="directory-paper-moon"')
+        ->assertDontSeeHtml('data-testid="directory-far-future"')
+        ->assertDontSeeHtml('data-testid="directory-new-php"')
+        ->assertDontSee('Requires Koma Engine 99.0.0 or newer.')
+        ->assertDontSee('Koma &gt;=', false)
+        ->assertDontSee('/ PHP '.PHP_VERSION);
+
+    $this->directory->publish([
+        ['type' => 'theme', 'slug' => 'far-future', 'version' => '1.0.0', 'zip' => themeZip($this), 'requires' => ['koma' => '99.0.0']],
+    ]);
+    Livewire::actingAs($this->admin)->test(ThemeDirectory::class, ['tab' => 'add'])
+        ->assertDontSeeHtml('data-testid="directory-far-future"')
+        ->assertSee('The directory has no themes for this version of KomaEngine yet.');
+});
+
 test('a preview that fails a check is not kept and the card falls back to artwork', function (Closure $preview) {
     [$bytes, $extra] = $preview();
     publishPaperMoon($this, extra: ['preview' => $bytes] + $extra);

@@ -26,7 +26,6 @@
             @endif
         </a>
     @endforeach
-    <span class="ml-auto pb-3 font-mono text-[11px] text-faint">Koma {{ $komaVersion }} / PHP {{ PHP_VERSION }}</span>
 </nav>
 @unless ($allowed)
     <p class="border-l-2 border-line bg-white px-4 py-3 text-[12.5px] leading-5 text-muted" data-testid="installs-off">

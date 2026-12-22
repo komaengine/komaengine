@@ -228,7 +228,10 @@ test('extension cards show fallback artwork for a missing preview and keep incom
         ->assertOk()
         ->assertSee('Preview unavailable for Missing Preview')
         ->assertSee('Incompatible Preview')
-        ->assertSee('Incompatible');
+        ->assertSee('Incompatible')
+        // No requirement chips or version line: an incompatible theme says what it needs instead.
+        ->assertDontSee('Koma &gt;=', false)
+        ->assertDontSee('/ PHP '.PHP_VERSION);
 
     $themes = app(ThemeManager::class);
 

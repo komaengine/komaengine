@@ -3,6 +3,62 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.4.1
+
+Fixes found while updating a site to 1.4.0. A plugin that guards chapter
+access, such as Premium Chapters, no longer opens paid chapters to guests
+when one container cannot find its folder, and the **Updates**, **Plugins**,
+**Themes**, and **Settings → Media & Storage** screens are shorter and
+clearer. There is no new migration and no new setting.
+
+### Fixed
+
+- A process that could not find an enabled plugin's folder disabled the
+  plugin for the whole site. For a plugin that guards chapter access, for
+  example Premium Chapters copied by hand into one Docker container only,
+  that opened its paid chapters to guests. KomaEngine now records which
+  enabled plugins guard access, and a process that cannot find one keeps it
+  enabled and closes every chapter until the folder is back. Sites enabled
+  before 1.4.1 are recorded on their next request. Plugins that do not guard
+  access are still disabled. **Plugins** lists such a guard under **Not
+  loaded** with a **Disable** button, and the Docker guide now says a plugin
+  copied by hand must be in every container (app, worker, and scheduler).
+- **Plugins → Add new** and **Themes → Add new** list only what this site's
+  KomaEngine and PHP versions can run, and the "Koma >=" and "PHP >="
+  requirement chips and the version line are gone from the plugin and theme
+  screens. An installed plugin or theme that cannot run is still listed, with
+  what it needs, so it can be disabled or deleted.
+
+### Changed
+
+- **Updates**: the automatic patch updates line sits with the daily update
+  checks at the bottom of the page, the update policy moved to the
+  [KomaEngine docs](https://komaengine.com/docs/#updates), and the rollback
+  line is shorter. While an update runs, the progress bar is striped and
+  moving, and "Last step" reads "Current step". The stripes stand still when
+  the browser asks for reduced motion.
+- **Settings → Media & Storage**: on a site whose media is on the local disk
+  with no bucket saved, **Provider** reads "Disabled (local storage)" and the
+  bucket fields stay hidden until a provider is chosen. The "Chosen by" row
+  and PHP's upload, post, and memory limits are no longer shown; **Media
+  stored** stays. The switch explains that it turns on once the bucket
+  settings are tested and saved, and the CDN note is shorter, with a link to
+  the [KomaEngine docs](https://komaengine.com/docs/).
+
+### Security
+
+- `league/commonmark` is updated from 2.10.11 to 2.11.1 for an advisory
+  published in December 2026 (medium): a small Markdown document could use
+  up PHP's memory. It comes with Laravel, which uses it for email;
+  KomaEngine does not render Markdown from visitors. The release check's
+  dependency audit refuses the earlier version.
+
+### Upgrade notes
+
+- One-click updates to 1.4.1 start from 1.3.1, as for 1.4.0. During the
+  update the page you are on is the version you update from, so the striped
+  progress bar first shows on the update after 1.4.1.
+
 ## 1.4.0
 
 1.4.0 lets a site keep its manga pages, covers, and branding images in a

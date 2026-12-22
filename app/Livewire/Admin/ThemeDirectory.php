@@ -106,11 +106,14 @@ class ThemeDirectory extends Component
         $entries = array_values(array_filter($entries, fn (array $entry) => $entry['type'] === 'theme'
             && ($search === '' || str_contains(Str::lower($entry['name'].' '.$entry['description']), $search))));
 
+        // A theme this site's KomaEngine or PHP cannot run is not listed at all.
+        $entries = array_values(array_filter($entries, fn (array $entry) => ExtensionCompatibility::evaluate($entry)['compatible']));
+
         return ['entries' => array_map(function (array $entry) use ($installed, $bundled, $active, $previews) {
             $current = $installed[$entry['slug']] ?? null;
             $preview = $previews->pathFor($entry);
 
-            return $entry + ExtensionCompatibility::evaluate($entry) + [
+            return $entry + [
                 'state' => match (true) {
                     in_array($entry['slug'], $bundled, true) => 'bundled',
                     $current === null => 'available',
@@ -135,7 +138,6 @@ class ThemeDirectory extends Component
             'entries' => $directory['entries'],
             'directoryError' => $directory['error'],
             'maxKb' => (int) config('koma.extensions.upload_max_kb', 51200),
-            'komaVersion' => config('koma.version'),
             'themeCount' => count($themes->all()),
             'uploaded' => session('theme_upload'),
         ]);

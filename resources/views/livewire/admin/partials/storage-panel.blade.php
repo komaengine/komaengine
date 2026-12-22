@@ -1,13 +1,16 @@
 {{-- Settings → Media & Storage: where media is kept, the bucket settings
      (read-only when the server environment sets them), Test connection, the
      switch for a site with no media yet, and the migration card that moves
-     a site's media. A saved secret never reaches the browser: its field
-     holds the mask until it is replaced. --}}
+     a site's media. On a local site with no bucket saved, Provider starts at
+     "Disabled (local storage)" and the rest of the bucket form stays hidden
+     until a provider is picked. A saved secret never reaches the browser: its
+     field holds the mask until it is replaced. --}}
 @php
     $settingsManaged = $storage['managed_by'] === \App\Media\MediaStorage::SETTINGS;
     $field = fn (string $key) => \App\Engine\Settings\SettingsSchema::fields()[$key];
     $hints = $storage['hints'];
     $rowClass = 'flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-3';
+    $bucketOpen = $storage['bucket_open'];
 @endphp
 <section class="rounded-2xl border border-line bg-white p-[22px]" data-testid="storage-panel">
     <h2 class="mb-4 font-display text-base font-extrabold">Storage</h2>
@@ -17,10 +20,6 @@
         <div class="{{ $rowClass }}">
             <dt class="shrink-0 text-muted">Media is kept in</dt>
             <dd class="break-words font-mono font-semibold sm:text-right" data-testid="storage-bucket">{{ $storage['summary'] }}</dd>
-        </div>
-        <div class="{{ $rowClass }}">
-            <dt class="shrink-0 text-muted">Chosen by</dt>
-            <dd class="font-semibold sm:text-right" data-testid="storage-managed-by">{{ $settingsManaged ? 'This page' : 'The server environment' }}</dd>
         </div>
         @if ($storage['status'])
             <div class="{{ $rowClass }}">
@@ -40,22 +39,31 @@
 
     @if ($settingsManaged)
         {{-- The bucket settings: saved with the tab, checked by Test connection --}}
-        <h3 class="mb-1 mt-5 text-[13.5px] font-bold">Bucket</h3>
-        <p class="mb-4 text-[12px] leading-4 text-faint">
-            A private Amazon S3 or S3-compatible bucket. Readers still get every image through this site, with the same access checks. Saving these values does not move media; the switch or the move below does.
-        </p>
+        <h3 @class(['mt-5 text-[13.5px] font-bold', 'mb-1' => $bucketOpen, 'mb-3' => ! $bucketOpen])>Bucket</h3>
+        @if ($bucketOpen)
+            <p class="mb-4 text-[12px] leading-4 text-faint">
+                A private Amazon S3 or S3-compatible bucket. Readers still get every image through this site, with the same access checks. Saving these values does not move media; the switch or the move below does.
+            </p>
+        @endif
 
         <div class="grid gap-4 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5 sm:col-span-2">
                 <label for="setting-media-s3-provider" class="text-[12px] font-bold uppercase tracking-wide text-muted">Provider</label>
-                <select id="setting-media-s3-provider" wire:model.live="values.media_s3_provider" class="{{ $inputClass }} font-semibold">
+                <select id="setting-media-s3-provider" wire:model.live="storageProvider" class="{{ $inputClass }} font-semibold">
+                    @if ($storage['bucket_optional'])
+                        <option value="">Disabled (local storage)</option>
+                    @endif
                     @foreach ($field('media_s3_provider')['options'] as $value => $label)
                         <option value="{{ $value }}">{{ $label }}</option>
                     @endforeach
                 </select>
-                <span class="text-[12px] leading-4 text-faint" data-testid="storage-provider-hint">{{ $hints['note'] }} Every value stays editable.</span>
+                <span class="text-[12px] leading-4 text-faint" data-testid="storage-provider-hint">
+                    {{ $bucketOpen ? $hints['note'].' Every value stays editable.' : 'Media stays on this server\'s disk. Pick a provider to set up a bucket.' }}
+                </span>
                 @error('values.media_s3_provider')<p class="text-[12px] font-semibold text-koma">{{ $message }}</p>@enderror
             </div>
+
+            @if ($bucketOpen)
 
             @foreach (['media_s3_endpoint' => $hints['endpoint'], 'media_s3_region' => $hints['region'], 'media_s3_bucket' => 'my-komaengine-media', 'media_s3_prefix' => 'komaengine', 'media_s3_access_key_id' => ''] as $key => $placeholder)
                 @php $fieldId = 'setting-'.str_replace('_', '-', $key); @endphp
@@ -86,6 +94,7 @@
                 </span>
                 <input type="checkbox" wire:model="values.media_s3_path_style" class="h-5 w-5 shrink-0 rounded accent-koma">
             </label>
+            @endif
         </div>
     @else
         {{-- The environment's bucket, read-only: never a key or a secret --}}
@@ -107,7 +116,7 @@
     @error('storage')<p class="mt-4 rounded-[10px] border border-koma/25 bg-koma-soft/50 px-4 py-3 text-[12.5px] font-semibold text-[#6d3329]" role="alert" data-testid="storage-error">{{ $message }}</p>@enderror
 
     {{-- Test connection --}}
-    @if ($settingsManaged || ! $storage['environment']['problem'])
+    @if ($settingsManaged ? $bucketOpen : ! $storage['environment']['problem'])
         <div class="mt-4 flex flex-col gap-3 rounded-[10px] border border-line bg-[#faf8f6] p-4 text-[12.5px] sm:flex-row sm:items-center">
             <button type="button" wire:click="testStorage" wire:loading.attr="disabled" wire:target="testStorage"
                 class="shrink-0 rounded-[9px] border border-line bg-white px-4 py-2 font-bold hover:border-koma disabled:opacity-60">
@@ -124,7 +133,7 @@
         </div>
     @endif
 
-    @if ($storageTest)
+    @if ($storageTest && $bucketOpen)
         <div role="status" data-testid="storage-test-result" @class([
             'mt-3 rounded-[10px] px-4 py-3 text-[12.5px] leading-5',
             'bg-[oklch(0.7_0.13_150_/_0.12)] text-[oklch(0.38_0.1_150)]' => $storageTest['ready'],
@@ -139,11 +148,14 @@
     @endif
 
     {{-- Switch: only a site with no media; one with media is moved by the migration card --}}
-    @if ($storage['switch'])
+    @if ($storage['switch'] && $bucketOpen)
         @php $toBucket = $storage['switch']['to'] === 'bucket'; @endphp
         <div class="mt-4 rounded-[10px] border border-dashed border-line p-4 text-[12.5px] leading-5" data-testid="storage-switch">
             @if (! $storage['switch']['ready'])
-                <p class="text-faint"><span class="font-bold text-muted">Switch to the bucket:</span> save complete bucket settings first. The switch uses the saved values, not the ones being typed.</p>
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <button type="button" disabled class="shrink-0 cursor-not-allowed rounded-[9px] border border-line bg-line-soft px-4 py-2 font-bold text-faint">Switch to the bucket</button>
+                    <span class="text-faint">The button will enable after you test and save your bucket settings. It will move your current local media to the new provider.</span>
+                </div>
             @else
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                     <button type="button" wire:click="switchStorage('{{ $storage['switch']['to'] }}')" wire:loading.attr="disabled" wire:target="switchStorage"
@@ -160,14 +172,15 @@
     @endif
 
     {{-- Move media that is already there: plan, progress, finish, prune --}}
-    @if ($storage['migration']['show'])
+    @if ($storage['migration']['show'] && $bucketOpen)
         @include('livewire.admin.partials.media-migration-card')
     @endif
 
     {{-- CDN: media that anyone may see, linked on a CDN that pulls it from this site --}}
     <h3 class="mb-1 mt-6 text-[13.5px] font-bold">CDN</h3>
-    <p class="mb-3 text-[12px] leading-4 text-faint">
-        Optional. Covers, pages, and branding that anyone may see are then linked on the CDN, which fetches them from this site and may keep them for an hour (branding for a year). Paid, members-only, private, unpublished, and age-gated images always come from this site and are never kept. A page that later becomes paid or private can stay in the CDN's cache for up to an hour. See docs/storage.md before you set one.
+    <p class="mb-3 text-[12px] leading-4 text-faint" data-testid="storage-cdn-note">
+        Optional. Public covers, pages, and branding load from your CDN, which may cache them for up to an hour. Paid and private images always come from this site.
+        <a href="https://komaengine.com/docs/" target="_blank" rel="noopener noreferrer" class="font-bold text-koma underline">CDN guide</a>
     </p>
     @if ($storage['cdn'])
         <dl class="flex flex-col gap-2.5 text-[13px]">
@@ -190,11 +203,8 @@
         </div>
     @endif
 
-    {{-- Limits that apply wherever media is kept --}}
+    {{-- How much media this site keeps, wherever it is --}}
     <dl class="mt-4 flex flex-col gap-2.5 text-[13px]">
         <div class="{{ $rowClass }}"><dt class="text-muted">Media stored</dt><dd class="font-mono font-semibold">{{ \Illuminate\Support\Number::fileSize($storage['used_bytes']) }}</dd></div>
-        <div class="{{ $rowClass }}"><dt class="text-muted">PHP upload_max_filesize</dt><dd class="font-mono font-semibold">{{ $storage['php_upload'] }}</dd></div>
-        <div class="{{ $rowClass }}"><dt class="text-muted">PHP post_max_size</dt><dd class="font-mono font-semibold">{{ $storage['php_post'] }}</dd></div>
-        <div class="{{ $rowClass }}"><dt class="text-muted">PHP memory_limit</dt><dd class="font-mono font-semibold">{{ $storage['php_memory'] }}</dd></div>
     </dl>
 </section>

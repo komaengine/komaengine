@@ -99,7 +99,7 @@ final class SignedDirectory
                 'type' => $package['type'], 'slug' => $package['slug'],
                 'name' => ucwords(str_replace('-', ' ', $package['slug'])), 'version' => $package['version'],
                 'description' => $package['description'] ?? "The {$package['slug']} fixture.", 'author' => 'KomaEngine',
-                'requires' => ['koma' => '0.1.0'], 'zip_url' => $url,
+                'requires' => $package['requires'] ?? ['koma' => '0.1.0'], 'zip_url' => $url,
                 'sha256' => hash('sha256', $bytes), 'bytes' => strlen($bytes), 'homepage' => 'https://komaengine.com/',
             ];
         }

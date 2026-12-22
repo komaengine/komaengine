@@ -219,7 +219,6 @@ class Updates extends Component
             'extensions' => $hasExtensions ? self::extensionUpdates() : null,
             'feedUrl' => (string) config('koma.updates.feed_url'),
             'manifestUrl' => (string) config('koma.updates.manifest_url'),
-            'updateGuideUrl' => $updates->updateGuideUrl(),
             'backupGuideUrl' => CoreUpdateEligibility::guideUrl('shared-hosting.md#update-and-rollback'),
             // The update leaves bucket media alone; the backup copies all of it.
             'mediaInBucket' => app(MediaStorage::class)->driver() === MediaStorage::S3,

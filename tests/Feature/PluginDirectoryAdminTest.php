@@ -92,13 +92,36 @@ test('Add new fetches the signed list when opened and searches it', function () 
         ->assertSee('This page asks komaengine.com for its list of first-party plugins')
         ->assertSee('Reading Note')
         ->assertSee('Series Stats')
-        ->assertSee('Koma &gt;= 0.1.0', false);
+        ->assertDontSee('Koma &gt;=', false)
+        ->assertDontSee('/ PHP '.PHP_VERSION);
     Http::assertSentCount(2);
 
     Livewire::actingAs($this->admin)->test(PluginDirectory::class, ['tab' => 'add'])
         ->set('search', 'views per')
         ->assertSee('Series Stats')
         ->assertDontSee('Reading Note');
+});
+
+test('Add new lists only the plugins this site can run', function () {
+    $zip = $this->directory->zip('plugin', 'reading-note');
+    $this->directory->publish([
+        ['type' => 'plugin', 'slug' => 'reading-note', 'version' => '1.0.0', 'zip' => $zip],
+        ['type' => 'plugin', 'slug' => 'far-future', 'version' => '1.0.0', 'zip' => $zip, 'requires' => ['koma' => '99.0.0']],
+        ['type' => 'plugin', 'slug' => 'new-php', 'version' => '1.0.0', 'zip' => $zip, 'requires' => ['koma' => '0.1.0', 'php' => '99.0.0']],
+    ]);
+
+    Livewire::actingAs($this->admin)->test(PluginDirectory::class, ['tab' => 'add'])
+        ->assertSeeHtml('data-testid="directory-reading-note"')
+        ->assertDontSeeHtml('data-testid="directory-far-future"')
+        ->assertDontSeeHtml('data-testid="directory-new-php"')
+        ->assertDontSee('Requires Koma Engine 99.0.0 or newer.');
+
+    $this->directory->publish([
+        ['type' => 'plugin', 'slug' => 'far-future', 'version' => '1.0.0', 'zip' => $zip, 'requires' => ['koma' => '99.0.0']],
+    ]);
+    Livewire::actingAs($this->admin)->test(PluginDirectory::class, ['tab' => 'add'])
+        ->assertDontSeeHtml('data-testid="directory-far-future"')
+        ->assertSee('The directory has no plugins for this version of KomaEngine yet.');
 });
 
 test('a plugin installs from Add new and can be enabled there', function () {

@@ -227,10 +227,15 @@ test('each settings tab renders its fields', function () {
             ->assertSee($label);
     }
 
-    // The media tab also renders the storage panel.
+    // The media tab also renders the storage panel: on a local site with no
+    // bucket saved, Provider is Disabled and the bucket form waits for a choice.
     $this->actingAs($admin)->get(route('admin.settings', ['tab' => 'media']))
         ->assertSee('Media stored')
-        ->assertSee('Test connection')
+        ->assertSee('Disabled (local storage)')
+        ->assertDontSee('Test connection')
+        ->assertDontSee('PHP upload_max_filesize')
+        ->assertSee('CDN guide')
+        ->assertSeeHtml('href="https://komaengine.com/docs/"')
         ->assertDontSee('is not supported yet');
 });
 

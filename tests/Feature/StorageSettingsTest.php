@@ -85,6 +85,10 @@ function storageProvider(FakeBucket $bucket): FakeBucket
 function storagePanel(array $values = [])
 {
     $component = Livewire::actingAs(test()->admin)->test(SettingsComponent::class, ['tab' => 'media']);
+    // As in the browser: pick a provider, which opens the bucket form, then type.
+    if (array_intersect_key($values, array_flip(MediaStorage::bucketSettingKeys())) !== [] && $component->get('storageProvider') === '') {
+        $component->set('storageProvider', $values['media_s3_provider'] ?? 'generic');
+    }
     foreach ($values as $key => $value) {
         $component->set('values.'.$key, $value);
     }
@@ -451,13 +455,36 @@ describe('Test connection', function () {
             ->assertSee('Too many storage checks in a minute.');
     });
 
+    test('Provider starts at Disabled until a bucket is saved, and choosing it again drops typed values', function () {
+        Livewire::actingAs($this->admin)->test(SettingsComponent::class, ['tab' => 'media'])
+            ->assertSet('storageProvider', '')
+            ->set('storageProvider', 'minio')
+            ->set('values.media_s3_bucket', 'typed-bucket')
+            ->set('storageProvider', '')
+            ->assertSet('values.media_s3_bucket', '')
+            ->assertDontSee('wire:model="values.media_s3_bucket"', false)
+            ->call('save')
+            ->assertHasNoErrors();
+        expect(app(Settings::class)->get('media_s3_bucket', ''))->toBe('');
+
+        // Once a bucket value is saved, Disabled is no longer offered.
+        app(Settings::class)->set('media_s3_bucket', 'saved-bucket');
+        Livewire::actingAs($this->admin)->test(SettingsComponent::class, ['tab' => 'media'])
+            ->assertSet('storageProvider', 'generic')
+            ->assertDontSee('Disabled (local storage)')
+            ->assertSee('wire:model="values.media_s3_bucket"', false)
+            ->set('storageProvider', '')
+            ->assertSet('storageProvider', 'generic');
+    });
+
     test('a provider preset fills in what it knows', function () {
         storagePanel(['media_s3_region' => '', 'media_s3_path_style' => true])
-            ->set('values.media_s3_provider', 'r2')
+            ->set('storageProvider', 'r2')
+            ->assertSet('values.media_s3_provider', 'r2')
             ->assertSet('values.media_s3_region', 'auto')
             ->assertSet('values.media_s3_path_style', false)
             ->assertSee('Use the access key ID and secret of an R2 API token.')
-            ->set('values.media_s3_provider', 'minio')
+            ->set('storageProvider', 'minio')
             ->assertSet('values.media_s3_path_style', true)
             ->assertSet('values.media_s3_region', 'auto');
     });

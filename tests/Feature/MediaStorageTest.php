@@ -597,7 +597,8 @@ describe('administration', function () {
         config(['filesystems.media_bucket' => config('filesystems.disks.media')]);
 
         Livewire::actingAs($this->admin)->test(SettingsComponent::class, ['tab' => 'media'])
-            ->assertSee('The server environment')
+            ->assertDontSee('Chosen by')
+            ->assertDontSee('Disabled (local storage)')
             ->assertSee('Bucket "koma-media" at https://storage.example.test, region auto, prefix "sites/koma"')
             ->assertSee('Reachable')
             ->assertSee('Set by the server environment (MEDIA_DISK_DRIVER and the MEDIA_S3_* values), so it cannot be changed here.')
@@ -609,11 +610,21 @@ describe('administration', function () {
     test('a local site with no bucket in its environment gets the Settings bucket form', function () {
         config(['filesystems.media_managed_by' => MediaStorage::SETTINGS]);
 
+        // Provider starts at Disabled (local storage), with the rest of the form hidden.
         Livewire::actingAs($this->admin)->test(SettingsComponent::class, ['tab' => 'media'])
             ->assertSee('Local disk (storage/app/media)')
-            ->assertSee('This page')
+            ->assertDontSee('Chosen by')
+            ->assertSet('storageProvider', '')
+            ->assertSee('Disabled (local storage)')
+            ->assertSee("Media stays on this server's disk. Pick a provider to set up a bucket.")
+            ->assertDontSee('wire:model="values.media_s3_bucket"', false)
+            ->assertDontSee('Test connection')
+            ->assertDontSeeHtml('data-testid="storage-switch"')
+            ->set('storageProvider', 'generic')
+            ->assertSet('values.media_s3_provider', 'generic')
             ->assertSee('wire:model="values.media_s3_bucket"', false)
             ->assertSee('Test connection')
+            ->assertSee('The button will enable after you test and save your bucket settings. It will move your current local media to the new provider.')
             ->assertDontSee('is not supported yet')
             ->assertDontSee('Set by the server environment');
     });

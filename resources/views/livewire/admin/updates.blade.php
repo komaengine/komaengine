@@ -149,13 +149,14 @@
                     <div role="progressbar" aria-labelledby="update-progress-title" aria-valuemin="0" aria-valuemax="100"
                         aria-valuenow="{{ $progress['percent'] }}" aria-valuetext="{{ $progress['percent'] }}%{{ $lastStepText ? ', '.$lastStepText : '' }}"
                         class="h-2.5 overflow-hidden rounded-full bg-line-soft">
-                        <div @class(['h-full rounded-full transition-[width] duration-700 ease-out', 'bg-koma' => ! $progress['rolling_back'], 'bg-[#8a2f25]' => $progress['rolling_back']])
-                            style="width: {{ max(2, $progress['percent']) }}%"></div>
+                        {{-- Moving stripes while the updater works, so a long step still looks alive. --}}
+                        <div @class(['h-full rounded-full transition-[width] duration-700 ease-out', 'bg-koma' => ! $progress['rolling_back'], 'bg-[#8a2f25]' => $progress['rolling_back'], 'koma-progress-working' => ! $stopped])
+                            data-testid="update-progress-fill" style="width: {{ max(6, $progress['percent']) }}%"></div>
                     </div>
                     <p class="mt-1 text-right font-mono text-[12px] text-muted" aria-hidden="true">{{ $progress['percent'] }}%</p>
                 </div>
                 @if ($lastStep)
-                    <p class="mt-1 text-[13px] leading-5" data-testid="update-current-step"><span class="font-bold">Last step:</span> {{ $lastStepText }}</p>
+                    <p class="mt-1 text-[13px] leading-5" data-testid="update-current-step"><span class="font-bold">Current step:</span> {{ $lastStepText }}</p>
                 @endif
             </div>
             <p x-show="unanswered" x-cloak class="mt-3 text-[13px] leading-5 text-muted" role="status" data-testid="update-progress-unanswered">
@@ -209,7 +210,7 @@
                     </div>
                 </div>
             @elseif ($status === 'available')
-                <p class="mt-3 max-w-2xl text-[13.5px] leading-6 text-muted">Before it switches, KomaEngine keeps {{ $update['current'] }} and a copy of the database, and goes back to them by itself if {{ $newVersion }} fails its checks.</p>
+                <p class="mt-3 max-w-2xl text-[13.5px] leading-6 text-muted">If {{ $newVersion }} fails its checks, KomaEngine rolls back to {{ $update['current'] }} and restores the database.</p>
                 <button type="button" wire:click="confirmUpdate" data-testid="update-now"
                     class="mt-4 rounded-[11px] bg-koma px-5 py-2.5 text-[13px] font-bold text-white hover:bg-koma-hover">Update to {{ $newVersion }}</button>
             @elseif ($status === 'admin-only')
@@ -252,21 +253,6 @@
                     <summary class="cursor-pointer font-bold text-[#4b4641]">{{ $failing === [] ? 'All '.count($passing).' one-click update checks pass' : 'Show the '.count($passing).' checks that pass' }}</summary>
                     @include('livewire.admin.partials.update-check-list', ['checks' => $passing])
                 </details>
-            @endif
-
-            @if ($autoAvailable || $autoOn)
-                <p class="mt-4 border-t border-line-soft pt-4 text-[13px] leading-6 text-muted" data-testid="auto-patches">
-                    @if ($autoOn && $autoAvailable)
-                        Patch releases of {{ $autoSeries }} install automatically at {{ $autoAt }}; minor and major releases wait for you.
-                    @elseif ($autoOn)
-                        <span class="font-semibold text-[#8a2f25]" data-testid="auto-patches-paused">Automatic patch updates are on, but paused: they run only while update checks are on and every check passes.</span>
-                    @else
-                        Patch releases of {{ $autoSeries }} can install automatically at {{ $autoAt }}; minor and major releases always wait for you.
-                    @endif
-                    @if ($isAdministrator)
-                        <button type="button" wire:click="{{ $autoOn ? 'disableAutoPatches' : 'enableAutoPatches' }}" class="{{ $linkButton }}">{{ $autoOn ? 'Turn off automatic patch updates' : 'Turn on automatic patch updates' }}</button>
-                    @endif
-                </p>
             @endif
         </section>
     @endif
@@ -321,13 +307,7 @@
     @endif
 
     <section class="mt-4 px-1 text-[13px] leading-6 text-muted" data-testid="update-checks">
-        <p data-testid="updating-policy">
-            KomaEngine installs an update only when an administrator starts it on this page,
-            or, if automatic patch updates are on, a patch release on its own.
-            It checks the release's signature and every file first, and goes back to the current version by itself if the new one fails its checks.
-            <a href="{{ $updateGuideUrl }}" target="_blank" rel="noopener noreferrer" class="{{ $link }}">How to update</a>
-        </p>
-        <p class="mt-2">
+        <p>
             @if (! $update['allowed'])
                 The server's configuration turns daily update checks off (<code class="font-mono">KOMA_UPDATE_CHECK=false</code>).
             @elseif ($update['enabled'])
@@ -340,6 +320,20 @@
         </p>
         @if ($update['enabled'] && $update['failed'])
             <p class="mt-1">The last daily check, {{ $update['attempted_at']->diffForHumans() }}, got no usable answer. It tries again within a day.</p>
+        @endif
+        @if (! $underWay && ($autoAvailable || $autoOn))
+            <p class="mt-2" data-testid="auto-patches">
+                @if ($autoOn && $autoAvailable)
+                    Patch releases of {{ $autoSeries }} install automatically at {{ $autoAt }}; minor and major releases wait for you.
+                @elseif ($autoOn)
+                    <span class="font-semibold text-[#8a2f25]" data-testid="auto-patches-paused">Automatic patch updates are on, but paused: they run only while update checks are on and every check passes.</span>
+                @else
+                    Patch releases of {{ $autoSeries }} can install automatically at {{ $autoAt }}; minor and major releases always wait for you.
+                @endif
+                @if ($isAdministrator)
+                    <button type="button" wire:click="{{ $autoOn ? 'disableAutoPatches' : 'enableAutoPatches' }}" class="{{ $linkButton }}">{{ $autoOn ? 'Turn off automatic patch updates' : 'Turn on automatic patch updates' }}</button>
+                @endif
+            </p>
         @endif
         <details class="mt-2" data-testid="outbound-requests">
             <summary class="cursor-pointer font-bold text-[#4b4641]">What checking sends</summary>

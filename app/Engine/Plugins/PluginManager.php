@@ -31,6 +31,13 @@ use Throwable;
  */
 class PluginManager
 {
+    /**
+     * The setting listing the plugins enabled with a manifest that declares
+     * `guards_access`, so that a process that cannot read a manifest still
+     * knows the slug guards access; see {@see guardsAccess()}.
+     */
+    public const GUARD_SETTING = 'guard_plugins';
+
     /** @var array<string, array<string, mixed>>|null */
     protected ?array $discovered = null;
 
@@ -298,6 +305,8 @@ class PluginManager
         $this->clearFailure($slug);
 
         if ($this->isEnabled($slug)) {
+            $this->rememberGuard($slug, $manifest['guards_access']);
+
             return true;
         }
 
@@ -312,9 +321,10 @@ class PluginManager
             return false;
         }
 
-        $this->settings->set('enabled_plugins', array_values(
-            array_unique([...$this->enabledSlugs(), $slug]),
-        ));
+        $this->settings->setMany([
+            'enabled_plugins' => array_values(array_unique([...$this->enabledSlugs(), $slug])),
+            self::GUARD_SETTING => $this->guardSlugsWith($slug, $manifest['guards_access']),
+        ]);
         $this->restartQueueWorkers();
         $this->clearRouteCache();
 
@@ -326,14 +336,84 @@ class PluginManager
         unset($this->failedGuards[$slug]);
 
         if (! $this->isEnabled($slug)) {
+            $this->rememberGuard($slug, false);
+
             return;
         }
 
-        $this->settings->set('enabled_plugins', array_values(
-            array_diff($this->enabledSlugs(), [$slug]),
-        ));
+        $this->settings->setMany([
+            'enabled_plugins' => array_values(array_diff($this->enabledSlugs(), [$slug])),
+            self::GUARD_SETTING => $this->guardSlugsWith($slug, false),
+        ]);
         $this->restartQueueWorkers();
         $this->clearRouteCache();
+    }
+
+    /**
+     * The plugins recorded as guarding access when they were enabled, or
+     * when a process last read their manifest while they were enabled.
+     *
+     * @return list<string>
+     */
+    public function recordedGuards(): array
+    {
+        $slugs = $this->settings->get(self::GUARD_SETTING, []);
+
+        return is_array($slugs) ? array_values(array_filter($slugs, 'is_string')) : [];
+    }
+
+    /**
+     * Record whether an enabled plugin guards access, writing only when that
+     * changes what is recorded.
+     */
+    protected function rememberGuard(string $slug, bool $guardsAccess): void
+    {
+        if (in_array($slug, $this->recordedGuards(), true) !== $guardsAccess) {
+            $this->settings->set(self::GUARD_SETTING, $this->guardSlugsWith($slug, $guardsAccess));
+        }
+    }
+
+    /**
+     * Bring the recorded guards in line with the manifests this process can
+     * read, for a plugin enabled before guards were recorded or updated to a
+     * manifest that changes `guards_access`. A slug whose manifest this
+     * process cannot find keeps what is recorded. Writes only when the
+     * record changes.
+     *
+     * Slugs no longer enabled are left for disable() to drop: the enabled
+     * list read here may predate a guard staff just enabled, and dropping
+     * that guard would open its chapters in a process missing its folder.
+     *
+     * @param  array<int, string>  $enabled
+     */
+    protected function syncRecordedGuards(array $enabled): void
+    {
+        try {
+            $recorded = $this->recordedGuards();
+            $guards = $recorded;
+
+            foreach ($enabled as $slug) {
+                $manifest = $this->discover()[$slug] ?? null;
+
+                if ($manifest !== null && in_array($slug, $guards, true) !== $manifest['guards_access']) {
+                    $guards = $manifest['guards_access'] ? [...$guards, $slug] : array_values(array_diff($guards, [$slug]));
+                }
+            }
+
+            if ($guards !== $recorded) {
+                $this->settings->set(self::GUARD_SETTING, $guards);
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** @return list<string> the recorded guards, with or without this slug */
+    protected function guardSlugsWith(string $slug, bool $guardsAccess): array
+    {
+        $slugs = array_values(array_diff($this->recordedGuards(), [$slug]));
+
+        return $guardsAccess ? [...$slugs, $slug] : $slugs;
     }
 
     /**
@@ -515,8 +595,10 @@ class PluginManager
         $this->booted = true;
 
         $plugins = [];
+        $enabled = $this->enabledSlugs();
+        $this->syncRecordedGuards($enabled);
 
-        foreach ($this->enabledSlugs() as $slug) {
+        foreach ($enabled as $slug) {
             $manifest = $this->discover()[$slug] ?? null;
 
             if ($manifest === null) {
@@ -762,9 +844,11 @@ class PluginManager
      * `register()` does. A plugin whose manifest declares `guards_access`
      * stays enabled instead, since disabling it would open every chapter it
      * restricts: while it is in {@see failedGuards()},
-     * {@see \App\Publishing\ChapterAccess} denies every chapter. A later
-     * process that boots it cleanly serves its chapters again, and staff
-     * disabling it opens them.
+     * {@see \App\Publishing\ChapterAccess} denies every chapter. That holds
+     * for a process that cannot find the manifest at all, such as a container
+     * missing a folder copied into another by hand, when the slug was
+     * recorded as a guard. A later process that boots it cleanly serves its
+     * chapters again, and staff disabling it opens them.
      */
     public function recordFailure(string $slug, string $stage, string $message): void
     {
@@ -781,12 +865,17 @@ class PluginManager
 
     /**
      * Whether the plugin with this slug guards chapter access, including a
-     * folder that did not load because another folder uses its slug: failing
-     * such a plugin closed keeps the chapters it restricts closed.
+     * folder that did not load because another folder uses its slug, and a
+     * slug recorded as a guard whose manifest this process cannot find:
+     * failing such a plugin closed keeps the chapters it restricts closed.
      */
     protected function guardsAccess(string $slug): bool
     {
         if ($this->discover()[$slug]['guards_access'] ?? false) {
+            return true;
+        }
+
+        if (! isset($this->discover()[$slug]) && in_array($slug, $this->recordedGuards(), true)) {
             return true;
         }
 
@@ -808,6 +897,26 @@ class PluginManager
     public function failedGuards(): array
     {
         return $this->failedGuards;
+    }
+
+    /**
+     * The failed guards no plugin folder in this process claims: their
+     * manifest could not be found. Neither the plugin list nor the folders
+     * that did not load show them, so the Plugins screen lists them apart.
+     *
+     * @return array<string, array{stage: string, message: string}>
+     */
+    public function missingGuards(): array
+    {
+        $claimed = array_keys($this->discover());
+
+        foreach ($this->rejected as $rejected) {
+            if ($rejected['slug'] !== null) {
+                $claimed[] = $rejected['slug'];
+            }
+        }
+
+        return array_diff_key($this->failedGuards, array_flip($claimed));
     }
 
     protected function storeFailure(string $slug, string $stage, string $message): void
