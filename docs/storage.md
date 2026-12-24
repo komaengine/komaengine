@@ -113,9 +113,12 @@ On a site whose server environment sets no bucket (see
 [Who chooses](#who-chooses)), an administrator chooses one under
 **Settings → Media & Storage**, in the **Storage** panel:
 
-1. Pick the **Provider**. It only fills in hints: the endpoint's form,
-   `auto` as R2's region, and path-style addressing for MinIO. Every value
-   stays editable, and every provider uses the same driver.
+1. Pick the **Provider**. While media is on the local disk and no bucket is
+   saved, it reads **Disabled (local storage)**, and the fields, buttons, and
+   **Move media** card described below appear once you pick one. The choice
+   only fills in hints: the endpoint's form, `auto` as R2's region, and
+   path-style addressing for MinIO. Every value stays editable, and every
+   provider uses the same driver.
 2. Enter the **Endpoint** (empty for Amazon S3), **Region**, **Bucket**,
    **Prefix**, **Access key ID**, and **Secret access key**, with the
    meanings in the [table below](#settings) and the values in
@@ -607,8 +610,9 @@ what the project measured, and what to expect over the internet, see
 ### Moving from Settings
 
 On a site with media, **Settings → Media & Storage** shows a **Move media**
-card below the Storage panel. The move runs on the queue worker, a batch
-of about a minute at a time, so it needs a running worker: the Docker
+card in the Storage panel; while **Provider** reads **Disabled (local
+storage)**, pick a provider to see it. The move runs on the queue worker, a
+batch of about a minute at a time, so it needs a running worker: the Docker
 `worker` service, the scheduler's worker on shared hosting
 (`KOMA_QUEUE_VIA_SCHEDULER`), or the worker service from your install
 guide. A site that runs queued work inside the web request

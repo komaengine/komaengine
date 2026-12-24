@@ -998,7 +998,9 @@ the same version of each bundled plugin: copy any plugin you added to
 into the matching release's `plugins/` (or your plugin image) before the site
 starts, or leave it in the installed folder the restore made. A plugin
 missing from both is disabled the first time the site boots, and its tables
-are left as they are. See [Backup and recovery](install/recovery.md).
+are left as they are; one recorded as
+[guarding access](#plugins-that-guard-access) stays enabled and closes every
+chapter instead. See [Backup and recovery](install/recovery.md).
 
 ### Packages, installs, updates, and deletes
 
@@ -1025,7 +1027,8 @@ In the admin, **Plugins** has four tabs:
   and deletes. Opening it never contacts komaengine.com; **Check for updates**
   does, once.
 - **Add new** asks komaengine.com for the signed directory list when you open
-  it (at most once an hour) and sends nothing about the site. Search it,
+  it (at most once an hour) and sends nothing about the site. It lists only
+  the plugins this site's KomaEngine and PHP versions can run. Search it,
   install a plugin, then enable it from the same card.
 - **Upload** installs a plugin ZIP from your computer, after the warning that
   plugins run code with full access to your site, and says whether the file is

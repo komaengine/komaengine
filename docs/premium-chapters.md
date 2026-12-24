@@ -70,20 +70,34 @@ always wins over an installed one, so the directory install refuses while it
 is there. To move:
 
 1. Make a backup (`php artisan koma:site-backup:create`).
-2. Remove `plugins/premium-chapters` (on Docker, rebuild the image without
-   it). Until step 3, paid chapters read as free, so do it at a quiet time
-   or with the site in maintenance.
-3. Install Premium Chapters from **Plugins → Add new** and enable it.
+2. Update the site to KomaEngine 1.4.1 or later with the old copy still in
+   place, and open any page once. KomaEngine then records that the plugin
+   guards chapters. Without that record, paid chapters read as free from
+   step 3 until you have installed and enabled the plugin again.
+3. Remove `plugins/premium-chapters` (on Docker, rebuild the image without
+   it). Every chapter on the site, free ones too, is closed until step 4, so
+   do it at a quiet time.
+4. Install Premium Chapters from **Plugins → Add new**. It is still enabled,
+   so chapters open by their prices again on the next request. **Clear
+   notice** under it on the Plugins screen removes the "Failed during
+   loading" note that step 3 left.
 
 Its prices, unlocks, subscriptions, and settings stay in the database under
 the same names, so nothing else changes.
 
 ### Disabling, removing, or a failing plugin
 
-- **Disabled or removed:** paid chapters become free for everyone, because
-  KomaEngine no longer knows which chapters were paid. The plugin's tables,
-  sales records, and settings stay; enabling it again locks the same chapters
-  again.
+- **Disabled** on the Plugins screen: paid chapters become free for everyone,
+  because KomaEngine no longer asks which chapters are paid. The plugin's
+  tables, sales records, and settings stay; enabling it again locks the same
+  chapters again. To remove the plugin for good, disable it first, then
+  **Delete** it.
+- **Its folder is missing** while it is enabled, for example removed by hand
+  or absent from one Docker container: from 1.4.1, KomaEngine keeps it
+  enabled and closes every chapter on the site, free ones too. **Plugins**
+  lists it under **Not loaded**. Put the folder back or install the plugin
+  again; **Disable** there makes paid chapters free instead. Earlier versions
+  disabled the plugin, so its paid chapters became free.
 - **Fails while deciding a chapter** (for example, its tables are missing):
   KomaEngine locks the chapter rather than opening it. Readers see "This
   chapter cannot be opened right now. Please try again later.", and

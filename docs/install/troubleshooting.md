@@ -184,6 +184,31 @@ minute or the Docker `scheduler` service is healthy. On Ubuntu, also inspect
 `komaengine-scheduler.timer` and `komaengine-scheduler.service` with
 `systemctl status` and `journalctl`. Times are stored in UTC.
 
+## Every chapter is closed
+
+When every chapter, free ones too, says "This chapter cannot be opened right
+now. Please try again later.", an enabled plugin that guards chapter access
+(Premium Chapters, Members-only, or one of your own) did not load. KomaEngine
+cannot tell which chapters it restricts, so it closes them all rather than
+opening a paid one. **Admin → Plugins** names the plugin:
+
+- **Under "Not loaded":** KomaEngine could not use its folder, for the reason
+  shown. "The plugin manifest could not be found." means the folder is
+  missing: put it back, or install the plugin again from **Plugins → Add
+  new**; it is still enabled. On Docker, a plugin copied in by hand must be
+  in every container (app, worker, and scheduler).
+- **"Failed during …: every chapter is closed":** the plugin stopped with the
+  error shown there, and the site's log has the details. Fix or update the
+  plugin.
+
+Chapters open by the plugin's rules again on the first request after the
+cause is fixed. **Disable** also opens them, but to everyone: paid and
+members-only chapters are then free to read.
+
+When only some chapters say this, the plugin loaded but failed while deciding
+those chapters; **Plugins** shows "Failed during chapter access" with the
+error.
+
 ## Archive staging residue
 
 Archive imports and exports and extension installs remove their own staging

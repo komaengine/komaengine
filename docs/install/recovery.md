@@ -81,8 +81,13 @@ migrations.
    to the old release's `plugins/` yourself from the backup's
    `release/extensions/plugins/<slug>` into the matching release's
    `plugins/`, or leave it in the installed folder; a restored database
-   expects the same plugin versions, and a missing plugin is disabled when
-   the site first boots.
+   expects the same plugin versions. A missing plugin is disabled when the
+   site first boots, except one that guards chapter access, such as Premium
+   Chapters: that one stays enabled, and every chapter is closed until its
+   folder is back. A database from before 1.4.1 does not record which plugins
+   guard access, so there a missing one is disabled too and its paid or
+   members-only chapters open to everyone: check that its folder is in place
+   before the site starts.
 2. Restore the database and media/private inventories without running new
    migrations against an older backup.
 3. Restore ownership/permissions and the exact `public/storage` link.

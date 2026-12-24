@@ -283,8 +283,9 @@ In the admin, **Themes** has three tabs:
   visitors keep seeing the active theme), **Update to x.y.z** after **Check for
   updates**, Delete for an installed theme that is not active, and the recent
   installs, updates, and deletes. Opening it never contacts komaengine.com.
-- **Add new** lists the themes in the signed KomaEngine directory with their
-  preview images. Your server fetches each preview, keeps it only if it
+- **Add new** lists the themes in the signed KomaEngine directory that this
+  site's KomaEngine and PHP versions can run, with their preview images. Your
+  server fetches each preview, keeps it only if it
   matches the SHA-256 in the signed index and is a PNG, JPEG, or WebP of at
   most 512 KB and 4096 pixels a side (never SVG), and serves it to you from the
   admin, so your browser never loads anything from komaengine.com. A preview
