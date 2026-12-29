@@ -101,8 +101,11 @@
                         <input id="replacement-{{ $page->id }}" type="file" wire:model="replacementFiles.{{ $page->id }}" accept="image/jpeg,image/png,image/webp" aria-label="Replace page {{ $page->sort_order }} image" class="mt-2 block w-full text-[11.5px] text-muted file:mr-2 file:rounded-md file:border-0 file:bg-white file:px-2.5 file:py-1.5 file:text-[11px] file:font-semibold" @disabled(! $imageCapabilities['gd'])>
                         @error("replacementFiles.{$page->id}") <p class="mt-1.5 text-[11.5px] font-semibold text-koma">{{ $message }}</p> @enderror
 
+                        {{-- The key changes with the state: after loading, Livewire puts back the
+                             `disabled` it saw before, so an updated button would stay disabled. --}}
                         <button
                             type="button"
+                            wire:key="replace-{{ $page->id }}-{{ isset($replacementFiles[$page->id]) ? 'ready' : 'empty' }}"
                             wire:click="replacePage({{ $page->id }})"
                             wire:loading.attr="disabled"
                             wire:target="replacementFiles.{{ $page->id }},replacePage"

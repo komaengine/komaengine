@@ -3,6 +3,43 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.4.2
+
+A security update for Livewire, the library behind KomaEngine's admin
+screens, and a fix for replacing a chapter page. Update soon if people you do
+not fully trust have an Editor or Moderator account. There is no new migration
+and no new setting.
+
+### Security
+
+- `livewire/livewire` is updated from 4.4.12 to 4.4.14 for a critical advisory
+  published in December 2026
+  ([GHSA-cj62-77f8-5j8p](https://github.com/livewire/livewire/security/advisories/GHSA-cj62-77f8-5j8p)):
+  someone who can open a Livewire screen with numbered pages could run code on
+  the server. KomaEngine's own screens of that kind are **Series**,
+  **Comments**, and Premium Chapters' pricing page. They open only for
+  Administrators, Editors, and, for **Comments**, Moderators; visitors and
+  members never receive them. A plugin of your own that shows such a screen to
+  visitors would expose the site. KomaEngine 1.0.1 through 1.4.1 are affected.
+  If you think someone used this on your site, also change `APP_KEY` and the
+  database, mail, and storage passwords. A new `APP_KEY` signs everyone out,
+  and the saved mail password, bucket secret, and plugin secrets have to be
+  entered again.
+- `egulias/email-validator` 4.0.7, `nesbot/carbon` 3.17.0, `league/commonmark`
+  2.12.1, and `nette/utils` 4.1.7 replace versions with advisories published in
+  December 2026 (high, medium, medium, and low). They come with Laravel.
+  KomaEngine's own forms already refused the email addresses in question.
+
+### Fixed
+
+- On a chapter's page manager, **Replace selected image** stayed disabled after
+  you chose a file, so a page could not be replaced.
+
+### Upgrade notes
+
+- One-click updates to 1.4.2 start from 1.3.1, as for 1.4.1.
+- Reload any KomaEngine screen that was open during the update.
+
 ## 1.4.1
 
 Fixes found while updating a site to 1.4.0. A plugin that guards chapter

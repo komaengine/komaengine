@@ -163,6 +163,29 @@ test('replacement stores the new page before swapping and removes the old file a
     Storage::disk('media')->assertMissing($oldPath);
 });
 
+test('choosing a file gives the replace button a new key so the browser enables it', function () {
+    $page = $this->pages[1];
+    $component = Livewire::actingAs($this->editor)
+        ->test(ChapterPages::class, ['series' => $this->series, 'chapter' => $this->chapter]);
+    $button = function () use ($component, $page): string {
+        preg_match('/<button[^>]*wire:click="replacePage\('.$page->id.'\)".*?>/s', $component->html(), $match);
+
+        return $match[0];
+    };
+
+    // Livewire puts back the `disabled` it saw before the upload, so the same
+    // element would stay disabled although the server rendered it enabled.
+    expect($button())->toContain("wire:key=\"replace-{$page->id}-empty\"")
+        ->and($button())->toMatch('/\sdisabled(\s|=|>)/');
+
+    $component->set("replacementFiles.{$page->id}", UploadedFile::fake()->image('fixed.png', 640, 1000));
+    expect($button())->toContain("wire:key=\"replace-{$page->id}-ready\"")
+        ->and($button())->not->toMatch('/\sdisabled(\s|=|>)/');
+
+    $component->call('replacePage', $page->id)->assertHasNoErrors();
+    expect($button())->toContain("wire:key=\"replace-{$page->id}-empty\"");
+});
+
 test('invalid replacement keeps the old row and file readable', function () {
     $page = $this->pages[1];
 
