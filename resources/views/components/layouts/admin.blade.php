@@ -1,20 +1,4 @@
-<!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full overflow-x-hidden" data-koma-version="{{ config('koma.version') }}">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ ($title ?? 'Dashboard') }} · {{ \App\Support\Koma::siteTitle() }}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700;800&family=Spline+Sans+Mono:wght@500;600&display=swap" rel="stylesheet">
-    @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <x-site-icon :cdn="false" />
-    @livewireStyles
-</head>
-<body class="h-full overflow-x-hidden bg-paper text-[#1c1a18]">
 @php
-    $user = auth()->user();
     $titles = [
         'admin.dashboard' => 'Dashboard',
         'admin.updates' => 'Updates',
@@ -42,6 +26,24 @@
     $title = $titles[request()->route()?->getName()]
         ?? app(\App\Engine\Admin\AdminPages::class)->title(request()->route()?->getName())
         ?? 'Dashboard';
+@endphp
+<!DOCTYPE html>
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full overflow-x-hidden" data-koma-version="{{ config('koma.version') }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{{ $title }} · {{ \App\Support\Koma::siteTitle() }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700;800&family=Hanken+Grotesk:wght@400;500;600;700;800&family=Spline+Sans+Mono:wght@500;600&display=swap" rel="stylesheet">
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    <x-site-icon :cdn="false" />
+    @livewireStyles
+</head>
+<body class="h-full overflow-x-hidden bg-paper text-[#1c1a18]">
+@php
+    $user = auth()->user();
     $primary = [
         ['route' => 'admin.dashboard', 'label' => 'Dashboard', 'match' => ['admin.dashboard', 'admin.updates'], 'can' => null,
          'children' => [
@@ -281,7 +283,7 @@
             <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <main class="flex-1 overflow-x-hidden overflow-y-auto p-4 lg:p-6">
                     <div class="mx-auto max-w-[1180px]">
-                        <h1 class="mb-5 min-w-0 truncate font-display text-[22px] font-extrabold tracking-tight lg:text-[24px]">{{ $title ?? 'Dashboard' }}</h1>
+                        <h1 class="mb-5 min-w-0 truncate font-display text-[22px] font-extrabold tracking-tight lg:text-[24px]">{{ $title }}</h1>
                     {{-- A media move holds the write freeze: say so on every admin page --}}
                     @if ($mediaPause = app(\App\Media\Migration\MediaWriteFreeze::class)->notice())
                         <div class="mb-4 rounded-xl border border-[#e4c48f] bg-[#fdf5e6] px-4 py-3 text-[13.5px] leading-6 text-[#5c4217]" role="status" data-testid="media-freeze-banner">
@@ -311,6 +313,19 @@
                 </main>
             </div>
         </div>
+    </div>
+    {{-- What an action on this page did; see App\Livewire\ActionMessages. --}}
+    <div aria-live="polite" class="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4"
+         x-data="{ message: '', error: false, timer: null }"
+         x-on:koma-message.window="
+            message = $event.detail.message;
+            error = $event.detail.error;
+            clearTimeout(timer);
+            timer = setTimeout(() => message = '', error ? 15000 : 7000);
+         ">
+        <p x-cloak x-show="message" x-text="message" data-testid="action-message"
+           :class="error ? 'border-koma/30 bg-koma-soft text-[#6d3329]' : 'border-[oklch(0.7_0.13_150_/_0.3)] bg-[oklch(0.95_0.03_150)] text-[oklch(0.4_0.12_150)]'"
+           class="pointer-events-auto max-w-[640px] rounded-xl border px-4 py-3 text-[13.5px] font-semibold shadow-lg"></p>
     </div>
     @livewireScripts
 </body>

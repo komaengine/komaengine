@@ -85,7 +85,7 @@ final class SettingsSchema
             ],
             'timezone' => [
                 'tab' => 'general', 'section' => 'Localization', 'type' => 'select',
-                'label' => 'Timezone', 'help' => 'Chapter scheduling and displayed times use this zone. Stored as UTC.',
+                'label' => 'Timezone', 'help' => 'Chapter scheduling and displayed times use this zone. Choose it before you publish: dates already saved keep their clock time, so after a change they mean a different moment.',
                 'default' => 'UTC', 'options' => 'timezones', 'rules' => ['required', 'timezone'],
             ],
             'date_format' => [
@@ -113,7 +113,7 @@ final class SettingsSchema
             'allow_registration' => [
                 'tab' => 'general', 'section' => 'Membership', 'type' => 'toggle',
                 'label' => 'Anyone can register',
-                'help' => 'When off, the public registration page is disabled. Admins can still create users.',
+                'help' => 'When off, the public registration page is disabled.',
                 'default' => true, 'rules' => ['boolean'],
             ],
             'default_user_role' => [
@@ -209,7 +209,8 @@ final class SettingsSchema
             ],
             'comment_max_links' => [
                 'tab' => 'discussion', 'section' => 'Moderation', 'type' => 'number',
-                'label' => 'Hold if it contains more than', 'suffix' => 'links', 'default' => 5,
+                'label' => 'Most links in one comment', 'suffix' => 'links', 'default' => 5,
+                'help' => 'A comment with more links is refused, and its author is told why.',
                 'rules' => ['required', 'integer', 'min:0', 'max:50'],
                 'config' => 'koma.comments.max_links',
             ],

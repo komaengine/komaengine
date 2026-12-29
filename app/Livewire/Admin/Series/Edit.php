@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin\Series;
 
+use App\Archives\KomaArchiveV2;
 use App\Engine\Settings\Settings;
 use App\Media\ImageProcessingException;
 use App\Media\ImageProcessor;
@@ -17,6 +18,7 @@ use App\Publishing\ChapterDeletionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -200,6 +202,18 @@ class Edit extends Component
         ];
     }
 
+    /** Says at once that a file cannot be a cover, and lets go of it. */
+    public function updatedCover(): void
+    {
+        try {
+            $this->validateOnly('cover');
+        } catch (ValidationException $e) {
+            $this->cover = null;
+
+            throw $e;
+        }
+    }
+
     public function toggleGenre(int $id): void
     {
         if (in_array($id, $this->selectedGenres, true)) {
@@ -254,6 +268,8 @@ class Edit extends Component
     public function save()
     {
         $data = $this->validate();
+        $franchises = $this->names('franchisesText', $data['franchisesText'], KomaArchiveV2::MAX_FRANCHISES);
+        $characters = $this->names('charactersText', $data['charactersText'], KomaArchiveV2::MAX_CHARACTERS);
 
         $series = $this->series ?? new SeriesModel;
         $oldCoverPath = $series->cover_path;
@@ -282,16 +298,16 @@ class Edit extends Component
         }
 
         try {
-            DB::transaction(function () use ($series, $data, $prepared) {
+            DB::transaction(function () use ($series, $data, $franchises, $characters, $prepared) {
                 $series->fill([
                     'title' => $data['title'],
                     'author' => $data['author'],
                     'artist' => $data['artist'],
-                    'alternate_titles' => array_values($data['alternateTitles']),
+                    'alternate_titles' => $this->distinct($data['alternateTitles'], ['language', 'type', 'title']),
                     'credits' => array_values($data['credits']),
-                    'franchises' => $this->lines($data['franchisesText']),
-                    'characters' => $this->lines($data['charactersText']),
-                    'source_references' => array_values($data['sourceReferences']),
+                    'franchises' => $franchises,
+                    'characters' => $characters,
+                    'source_references' => $this->distinct($data['sourceReferences'], ['provider', 'external_id']),
                     'year' => $data['year'],
                     'publication_date' => filled($data['publication_date']) ? $data['publication_date'] : null,
                     'work_format' => filled($data['work_format']) ? $data['work_format'] : null,
@@ -375,7 +391,7 @@ class Edit extends Component
             'Y-m-d\TH:i',
             data_get($validated, "scheduleTimes.{$chapterId}"),
             config('app.timezone'),
-        )->utc();
+        );
 
         $chapter->scheduleFor($publishAt);
         $this->scheduleTimes[$chapterId] = $chapter->published_at
@@ -505,6 +521,45 @@ class Edit extends Component
             'chapters' => $chapters,
             'imageCapabilities' => app(ImageProcessor::class)->capabilities(),
         ]);
+    }
+
+    /**
+     * One name per line, within what a series archive can carry.
+     *
+     * @return list<string>
+     */
+    private function names(string $field, ?string $value, int $max): array
+    {
+        $names = $this->lines($value);
+
+        foreach ($names as $name) {
+            if (mb_strlen($name) > 255) {
+                throw ValidationException::withMessages([
+                    $field => 'A line holds one name of up to 255 characters. Put each name on its own line.',
+                ]);
+            }
+        }
+
+        if (count($names) > $max) {
+            throw ValidationException::withMessages([$field => "List {$max} names at most."]);
+        }
+
+        return $names;
+    }
+
+    /**
+     * The rows without repeats of the same values, which an archive refuses.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  list<string>  $keys
+     * @return list<array<string, mixed>>
+     */
+    private function distinct(array $rows, array $keys): array
+    {
+        return collect($rows)
+            ->unique(fn (array $row): string => implode("\0", array_map(fn (string $key): string => (string) ($row[$key] ?? ''), $keys)))
+            ->values()
+            ->all();
     }
 
     /** @return list<string> */

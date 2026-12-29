@@ -61,7 +61,7 @@
                 <form action="{{ route('browse') }}" method="GET" class="header-search" role="search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
                     <label class="sr-only" for="kasai-search">Search manga</label>
-                    <input id="kasai-search" type="search" name="q" placeholder="Search manga…" value="{{ request('q') }}">
+                    <input id="kasai-search" type="search" name="q" placeholder="Search manga…" value="{{ $q ?? '' }}">
                 </form>
                 @auth
                     @if (auth()->user()->canAccessAdmin())
@@ -79,7 +79,7 @@
                 <div class="mobile-menu-panel">
                     <form action="{{ route('browse') }}" method="GET" class="mobile-search" role="search">
                         <label for="kasai-mobile-search">Search manga</label>
-                        <input id="kasai-mobile-search" type="search" name="q" value="{{ request('q') }}" placeholder="Title, author, or artist">
+                        <input id="kasai-mobile-search" type="search" name="q" value="{{ $q ?? '' }}" placeholder="Title, author, or artist">
                     </form>
                     <a href="{{ route('home') }}">Home</a>
                     <a href="{{ route('browse') }}">Titles</a>

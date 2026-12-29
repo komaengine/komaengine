@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
@@ -42,7 +43,10 @@ class ApiToken extends Model
         $token = $user->apiTokens()->create([
             'name' => $name,
             'token_hash' => hash('sha256', $plainTextToken),
-            'expires_at' => $expiresAt,
+            // Stored as clock time in the application's zone, like every other date.
+            'expires_at' => $expiresAt === null
+                ? null
+                : CarbonImmutable::instance($expiresAt)->setTimezone(config('app.timezone')),
         ]);
 
         return [

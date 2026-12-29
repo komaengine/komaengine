@@ -21,6 +21,7 @@ class Tags extends Component
     {
         Gate::authorize('manage_taxonomy');
 
+        $this->name = trim($this->name);
         $this->validate([
             'name' => ['required', 'string', 'max:60', 'unique:tags,name'],
         ]);

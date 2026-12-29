@@ -6,6 +6,7 @@ use App\Engine\Health\Heartbeats;
 use App\Engine\Plugins\PluginRoutes;
 use App\Engine\Settings\SettingsConfigBridge;
 use App\Engine\Updates\TestUpdateFeed;
+use App\Livewire\ActionMessages;
 use App\Media\MediaStorage;
 use App\Media\PublicMedia;
 use App\Media\UnavailableMediaAdapter;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
 use League\Flysystem\Filesystem;
+use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -58,16 +60,32 @@ class AppServiceProvider extends ServiceProvider
             ]);
         }
 
+        // The uploader sends one request for each page. Livewire's own limit of
+        // 60 in a minute would stop a long chapter part way.
+        if (config('livewire.temporary_file_upload.middleware') === null) {
+            config()->set('livewire.temporary_file_upload.middleware',
+                'throttle:'.max(60, (int) config('koma.uploads.page_requests_per_minute', 1200)).',1');
+        }
+
+        Livewire::listen('dehydrate', new ActionMessages);
+
         RateLimiter::for('api', fn (Request $request) => Limit::perMinute(60)
             ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
+        // Back to the discussion with what was typed, not to a bare 429 page.
+        $slowDown = fn (string $message) => fn (Request $request, array $headers) => $request->expectsJson()
+            ? response()->json(['message' => $message], 429, $headers)
+            : redirect(url()->previous().'#comments')->withInput()->withErrors(['body' => $message]);
+
         RateLimiter::for('comments', fn (Request $request) => Limit::perMinute(
             (int) config('koma.comments.rate_limit_per_minute', 5),
-        )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+        )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip()))
+            ->response($slowDown('That was a lot of comments at once. Wait a minute, then try again.')));
 
         RateLimiter::for('comment-reports', fn (Request $request) => Limit::perMinute(
             (int) config('koma.comments.report_rate_limit_per_minute', 6),
-        )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+        )->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip()))
+            ->response($slowDown('That was a lot of reports at once. Wait a minute, then try again.')));
 
         // Profile and password changes on the account page, which check the
         // current password, so a stolen session cannot guess it quickly.

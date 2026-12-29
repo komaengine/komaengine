@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Community\CommentReportService;
+use App\Community\CommentsPage;
 use App\Http\Requests\StoreCommentReportRequest;
 use App\Models\Chapter;
 use App\Models\Comment;
@@ -30,7 +31,7 @@ class CommentReportController extends Controller
             $request->validated('report_details'),
         );
 
-        return $this->redirectTo($series, $chapter, $comment)
+        return $this->redirectTo($series, $chapter, $comment, CommentsPage::from($request))
             ->with('comment_status', 'Thank you. The moderation team will review this report.');
     }
 
@@ -51,11 +52,12 @@ class CommentReportController extends Controller
         abort(404);
     }
 
-    protected function redirectTo(Series $series, ?Chapter $chapter, Comment $comment): RedirectResponse
+    /** @param  array<string, int>  $page */
+    protected function redirectTo(Series $series, ?Chapter $chapter, Comment $comment, array $page): RedirectResponse
     {
         $url = $chapter === null
-            ? route('series.show', $series)
-            : route('reader', [$series, $chapter->displayNumber()]);
+            ? route('series.show', [$series, ...$page])
+            : route('reader', [$series, $chapter->displayNumber(), ...$page]);
 
         return redirect()->to($url.'#comment-'.$comment->getKey());
     }

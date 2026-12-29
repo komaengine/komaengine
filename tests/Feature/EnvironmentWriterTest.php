@@ -2,6 +2,7 @@
 
 use App\Install\EnvironmentWriter;
 use App\Install\InstallerService;
+use Dotenv\Dotenv;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 
@@ -48,6 +49,21 @@ test('environment updates are atomic mode 0600 and rollback capable', function (
         File::deleteDirectory($root);
     }
 });
+
+test('a value is read back as it was typed', function (string $value) {
+    $root = storage_path('framework/testing/environment-'.str()->uuid());
+    File::ensureDirectoryExists($root);
+    File::copy(base_path('.env.flatfile.example'), $root.'/.env');
+    configureEnvironmentWriter($root.'/.env', $root.'/.env.example', $root.'/config.php');
+
+    try {
+        app(EnvironmentWriter::class)->write(['DB_PASSWORD' => $value])?->commit();
+
+        expect(Dotenv::parse(File::get($root.'/.env'))['DB_PASSWORD'])->toBe($value);
+    } finally {
+        File::deleteDirectory($root);
+    }
+})->with(['Tr$0ub4dor', 'pa$12word', 'pa${APP_NAME}', 'ab\\1cd', 'q#$1z', 'a"b#c\\d', 'two words\\n', 'Plain-Password_1!']);
 
 test('process environment mode never reads or rewrites an environment file', function () {
     $root = storage_path('framework/testing/environment-process-'.str()->uuid());

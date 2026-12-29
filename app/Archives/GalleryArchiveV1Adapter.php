@@ -74,6 +74,7 @@ final class GalleryArchiveV1Adapter implements GalleryArchiveAdapter
 
         foreach ($manifest['pages'] as $index => $filename) {
             $extension = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
+            $extension = $extension === 'jpeg' ? 'jpg' : $extension;
             $pages[] = [
                 'source_path' => 'pages/'.$filename,
                 'archive_path' => 'media/external/pages/'
@@ -152,10 +153,11 @@ final class GalleryArchiveV1Adapter implements GalleryArchiveAdapter
                 'alternate_titles' => $alternateTitles,
                 'slug' => Str::slug($source['title']) ?: 'gallery-'.$sourceId,
                 'author' => null,
-                'artist' => $artists === [] ? null : implode(', ', $artists),
-                'credits' => $credits,
-                'franchises' => $this->names($source['franchises'] ?? []),
-                'characters' => $this->names($source['characters'] ?? []),
+                'artist' => $this->artistLine($artists),
+                // A gallery may name more than a Koma archive holds.
+                'credits' => array_slice($credits, 0, KomaArchiveV2::MAX_CREDITS),
+                'franchises' => array_slice($this->names($source['franchises'] ?? []), 0, KomaArchiveV2::MAX_FRANCHISES),
+                'characters' => array_slice($this->names($source['characters'] ?? []), 0, KomaArchiveV2::MAX_CHARACTERS),
                 'source_references' => [[
                     'provider' => trim((string) $source['source']),
                     'external_id' => (string) $sourceId,
@@ -195,6 +197,26 @@ final class GalleryArchiveV1Adapter implements GalleryArchiveAdapter
                 ]],
             ],
         ];
+    }
+
+    /**
+     * The one-line artist field holds 255 characters; every artist is in the
+     * credits, so a long line ends with how many it leaves out.
+     *
+     * @param  list<string>  $artists
+     */
+    private function artistLine(array $artists): ?string
+    {
+        for ($shown = count($artists); $shown > 0; $shown--) {
+            $left = count($artists) - $shown;
+            $line = implode(', ', array_slice($artists, 0, $shown)).($left > 0 ? " and {$left} more" : '');
+
+            if (mb_strlen($line) <= 255) {
+                return $line;
+            }
+        }
+
+        return null;
     }
 
     /** @param array<string, mixed> $manifest */

@@ -1,5 +1,7 @@
 <div
-    x-data="chapterUploadRecovery({{ count($pages) }}, {{ count($failedFiles) }})"
+    x-data="chapterUploadRecovery({{ $maxTransferBytes }})"
+    data-ready="{{ count($pages) }}"
+    data-failed="{{ count($failedFiles) }}"
     x-on:upload-session-updated.window="settle($event.detail)"
     x-on:beforeunload.window="warnBeforeLeaving($event)"
     class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_300px]"
@@ -73,7 +75,7 @@
                 <template x-for="item in transferItems" :key="item.id">
                     <div class="flex items-center gap-3 rounded-lg bg-paper px-3 py-2 text-[12px]">
                         <span class="min-w-0 flex-1 truncate font-semibold" x-text="item.name"></span>
-                        <span class="font-mono text-[10.5px] text-muted" x-text="item.state === 'transferring' ? `${item.progress}%` : (item.state === 'validating' ? 'validating' : 'failed')"></span>
+                        <span class="font-mono text-[10.5px] text-muted" x-text="item.state === 'transferring' ? `${item.progress}%` : ({ waiting: 'trying again soon', validating: 'validating' }[item.state] || 'failed')"></span>
                     </div>
                 </template>
             </div>

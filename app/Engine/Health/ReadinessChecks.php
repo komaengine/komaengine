@@ -8,6 +8,7 @@ use App\Engine\Settings\SettingsSchema;
 use App\Engine\Themes\ThemeManager;
 use App\Engine\Trust\SignedDocument;
 use App\Install\InstalledState;
+use App\Media\MediaCdn;
 use App\Media\MediaStorage;
 use App\Media\MediaStorageStatus;
 use App\Media\Migration\MediaMigrationState;
@@ -81,6 +82,10 @@ final class ReadinessChecks
         }
 
         $warnings = [...$this->warnings(), ...($this->mediaStatus?->warningMessages() ?? [])];
+
+        if (($problem = MediaCdn::problem(config('filesystems.media_cdn_url'))) !== null) {
+            $warnings[] = "Media stays on this site's own address: {$problem}";
+        }
 
         if ($mode === 'operational' && ! $this->signedDocuments->available()) {
             $warnings[] = 'One-click updates and the directory need the PHP sodium extension.';

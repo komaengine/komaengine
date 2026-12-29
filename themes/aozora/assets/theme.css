@@ -344,13 +344,13 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; letter-spacing: -0.0
 .reader-stage.paged { height: 100vh; display: grid; place-items: center; overflow: hidden; }
 .reader-stage.paged .page { display: none; max-height: calc(100vh - 56px); }
 .reader-stage.paged .page.current { display: block; }
-.reader-stage.paged .page img { max-height: calc(100vh - 56px); width: auto; max-width: 100vw; margin: 0 auto; }
+.reader-stage.paged .page img { max-height: calc(100vh - 56px); width: auto; height: auto; max-width: 100vw; margin: 0 auto; }
 .reader-zones { position: fixed; inset: 56px 0 0 0; z-index: 20; display: flex; }
 .reader-zones .z { flex: 1; cursor: pointer; }
 /* Webtoon mode */
 .reader-stage.webtoon { padding-bottom: 60px; }
 .reader-stage.webtoon .page { display: block; }
-.reader-stage.webtoon .page img { width: min(820px, 100%); margin: 0 auto; display: block; }
+.reader-stage.webtoon .page img { width: min(820px, 100%); height: auto; margin: 0 auto; display: block; }
 .reader-end { text-align: center; padding: 40px 20px 80px; }
 .reader-end .btn { margin: 0 6px; }
 .reader-empty { position: relative; z-index: 30; display: grid; place-items: center; gap: 8px; color: #9aa1ac; text-align: center; }
@@ -373,14 +373,14 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; letter-spacing: -0.0
     .search { min-width: 0; width: 150px; }
 }
 @media (max-width: 560px) {
-    .site-header .bar { gap: 12px; }
+    .site-header .bar { flex-wrap: wrap; gap: 10px 6px; height: auto; min-height: 62px; padding-top: 10px; padding-bottom: 10px; }
     .site-header .brand { flex: 1; min-width: 0; font-size: 16px; }
     .site-header .brand .glyph { flex: 0 0 auto; }
     .site-header .brand-logo { max-width: 140px; max-height: 32px; }
     .site-header .brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .site-header .header-actions { flex: 0 0 auto; gap: 6px; margin-left: 0; }
+    .site-header .header-actions { display: contents; }
     .site-header .header-actions .btn { padding-inline: 10px; }
-    .site-header .search { display: none; }
+    .site-header .search { order: 1; flex: 1 0 100%; width: auto; }
     .mature-notice-inner { align-items: flex-start; flex-direction: column; gap: 4px; padding-top: 10px; padding-bottom: 10px; text-align: left; }
     .mature-gate-shell, .chapter-locked-shell { min-height: 0; padding: 28px 0; }
     .mature-gate-card, .chapter-locked-card { padding: 30px 20px; }

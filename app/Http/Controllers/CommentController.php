@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Community\CommentService;
+use App\Community\CommentsPage;
 use App\Http\Requests\StoreCommentRequest;
 use App\Http\Requests\UpdateCommentRequest;
 use App\Models\Chapter;
@@ -19,14 +20,14 @@ class CommentController extends Controller
 
     public function storeSeries(StoreCommentRequest $request, Series $series, CommentService $comments): RedirectResponse
     {
-        $comments->create(
+        $comment = $comments->create(
             $request->user(),
             $series,
             $request->validated('body'),
             $request->isSuspicious(),
         );
 
-        return $this->redirectTo($series)->with('comment_status', 'Your comment was posted.');
+        return $this->redirectTo($series)->with('comment_status', $this->postedMessage($comment));
     }
 
     public function storeChapter(
@@ -36,14 +37,14 @@ class CommentController extends Controller
         CommentService $comments,
     ): RedirectResponse {
         $this->ensureChapterAccess($series, $chapter, $request->user());
-        $comments->create(
+        $comment = $comments->create(
             $request->user(),
             $chapter,
             $request->validated('body'),
             $request->isSuspicious(),
         );
 
-        return $this->redirectTo($series, $chapter)->with('comment_status', 'Your comment was posted.');
+        return $this->redirectTo($series, $chapter)->with('comment_status', $this->postedMessage($comment));
     }
 
     public function update(
@@ -55,7 +56,7 @@ class CommentController extends Controller
         $chapter = $this->chapterForSeries($series, $comment, $request->user());
         $comments->update($request->user(), $comment, $request->validated('body'));
 
-        return $this->redirectTo($series, $chapter)->with('comment_status', 'Your comment was updated.');
+        return $this->redirectTo($series, $chapter, CommentsPage::from($request))->with('comment_status', 'Your comment was updated.');
     }
 
     public function destroy(Request $request, Series $series, Comment $comment, CommentService $comments): RedirectResponse
@@ -63,7 +64,7 @@ class CommentController extends Controller
         $chapter = $this->chapterForSeries($series, $comment, $request->user());
         $comments->delete($request->user(), $comment);
 
-        return $this->redirectTo($series, $chapter)->with('comment_status', 'The comment was deleted.');
+        return $this->redirectTo($series, $chapter, CommentsPage::from($request))->with('comment_status', 'The comment was deleted.');
     }
 
     protected function chapterForSeries(Series $series, Comment $comment, ?User $viewer): ?Chapter
@@ -93,11 +94,20 @@ class CommentController extends Controller
         );
     }
 
-    protected function redirectTo(Series $series, ?Chapter $chapter = null): RedirectResponse
+    /** A comment the spam check held is not announced as held: a bot would learn from it. */
+    protected function postedMessage(Comment $comment): string
+    {
+        return $comment->status === Comment::STATUS_PENDING && (bool) config('koma.comments.hold_for_moderation')
+            ? 'Thank you. A moderator will review your comment before others can see it.'
+            : 'Your comment was posted.';
+    }
+
+    /** @param  array<string, int>  $page */
+    protected function redirectTo(Series $series, ?Chapter $chapter = null, array $page = []): RedirectResponse
     {
         $url = $chapter === null
-            ? route('series.show', $series)
-            : route('reader', [$series, $chapter->displayNumber()]);
+            ? route('series.show', [$series, ...$page])
+            : route('reader', [$series, $chapter->displayNumber(), ...$page]);
 
         return redirect()->to($url.'#comments');
     }

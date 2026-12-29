@@ -31,6 +31,7 @@
     <link rel="stylesheet" href="@themeAsset('theme.css')">
     @php $accent = \App\Support\Koma::themes()->active()['accent'] ?? null; @endphp
     @if ($accent)<style>:root { --accent: {!! $accent !!}; }</style>@endif
+    <x-site-icon />
 </head>
 <body class="reader">
     <div class="reader-bar" id="readerBar">
@@ -67,7 +68,7 @@
             <div @class(['page', 'current' => $readerMode !== 'vertical' && $i === 0]) data-index="{{ $i }}">
                 @if ($page['available'])
                     <img @if ($i < 2) src="{{ $page['url'] }}" @else data-src="{{ $page['url'] }}" @endif
-                         alt="Page {{ $i + 1 }}" loading="lazy"
+                         alt="Page {{ $i + 1 }}" loading="{{ $i === 0 ? 'eager' : 'lazy' }}"
                          @if ($page['w']) width="{{ $page['w'] }}" height="{{ $page['h'] }}" @endif>
                 @else
                     <div class="reader-missing" role="img" aria-label="Page {{ $i + 1 }} image unavailable">

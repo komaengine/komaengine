@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Auth;
 
+use App\Support\LocalPath;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
@@ -19,6 +20,14 @@ class Login extends Component
     public string $password = '';
 
     public bool $remember = false;
+
+    /** A sign-in link may name the page to come back to. */
+    public function mount(): void
+    {
+        if (($path = LocalPath::safe(request()->query('return_to'))) !== null) {
+            session()->put('url.intended', LocalPath::url(request(), $path));
+        }
+    }
 
     public function login()
     {

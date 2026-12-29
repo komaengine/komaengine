@@ -52,8 +52,7 @@ php artisan koma:extension:install plugin premium-chapters
 Then click **Enable** under Premium Chapters on the Plugins screen. Enabling
 creates its tables; if that fails, it stays disabled and the Plugins screen
 says why. It adds **System → Premium Chapters** with **Sales**, **Pricing**,
-and **Settings**. Only administrators see them at first; to let another role
-in, give it "Manage Premium Chapters" under **Users & Roles**.
+and **Settings**. Only administrators see them.
 
 Updates appear on **Plugins** and **Updates** when the directory lists a newer
 version; **Update** installs it the same way.

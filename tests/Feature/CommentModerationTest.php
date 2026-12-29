@@ -143,7 +143,8 @@ class CommentModerationTest extends TestCase
 
         $this->actingAs($this->reporter)
             ->post(route('comments.reports.store', [$this->series, $comments[2]]), ['report_reason' => 'spam'])
-            ->assertTooManyRequests();
+            ->assertSessionHasErrors(['body' => 'That was a lot of reports at once. Wait a minute, then try again.']);
+        $this->assertDatabaseCount('comment_reports', 2);
 
         $this->actingAs($this->otherReporter)
             ->post(route('comments.reports.store', [$this->series, $comments[3]]), ['report_reason' => 'spam'])

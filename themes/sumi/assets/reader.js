@@ -45,14 +45,21 @@
 
     var serverMode = validMode(cfg.initialMode) ? cfg.initialMode : (validMode(cfg.direction) ? cfg.direction : 'rtl');
     var mode = cfg.authenticated ? serverMode : (readStoredMode() || serverMode);
-    if (cfg.authenticated) storeMode(mode);
 
-    function loadImage(index) {
+    function loadImage(index, now) {
         if (index < 0 || index >= total) return;
         var image = pageEls[index].querySelector('img');
-        if (image && !image.src && image.dataset.src) image.src = image.dataset.src;
+        if (!image) return;
+        // A lazy image on a hidden page is not fetched until the page is shown.
+        if (now) image.loading = 'eager';
+        if (!image.src && image.dataset.src) image.src = image.dataset.src;
     }
-    function preloadAround(index) { loadImage(index); loadImage(index + 1); loadImage(index + 2); loadImage(index - 1); }
+    function preloadAround(index) {
+        loadImage(index, true);
+        loadImage(index + 1, true);
+        loadImage(index + 2, true);
+        loadImage(index - 1, true);
+    }
     function loadAll() { for (var index = 0; index < total; index++) loadImage(index); }
     function setPagedProgress() {
         if (!progressFill) return;
@@ -77,8 +84,17 @@
     function retreat() { showPage(current - 1); }
     function leftAction() { mode === 'ltr' ? retreat() : advance(); }
     function rightAction() { mode === 'ltr' ? advance() : retreat(); }
+    /* The page across the middle of the window in vertical mode. */
+    function pageInView() {
+        for (var index = 0; index < total; index++) {
+            if (pageEls[index].getBoundingClientRect().bottom > window.innerHeight / 2) return index;
+        }
+        return Math.max(0, total - 1);
+    }
     function applyMode(next) {
         if (!validMode(next)) return;
+        var changed = next !== mode;
+        if (changed && mode === 'vertical') current = pageInView();
         mode = next;
         modeBtns.forEach(function (button) {
             var active = button.dataset.mode === mode;
@@ -98,6 +114,7 @@
             if (counter) counter.style.display = 'none';
             pageEls.forEach(function (element) { element.classList.remove('current'); });
             loadAll();
+            if (changed && current > 0) pageEls[current].scrollIntoView();
             window.requestAnimationFrame(setVerticalProgress);
         }
     }
@@ -128,8 +145,13 @@
     });
     if (zones) zones.querySelectorAll('.z').forEach(function (zone) { zone.addEventListener('click', function () { zone.dataset.zone === 'left' ? leftAction() : rightAction(); }); });
     document.addEventListener('keydown', function (event) {
+        // Leave browser shortcuts such as Alt+Left (back) alone.
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
         var target = event.target;
-        if (target && typeof target.matches === 'function' && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
+        if (target && typeof target.matches === 'function' && (target.matches('input, textarea, select, button') || target.isContentEditable)) {
+            // A mode button keeps the focus after a click; the arrows still turn pages.
+            if (!modeGroup || !modeGroup.contains(target) || event.key === ' ') return;
+        }
         if (mode === 'vertical') return;
         switch (event.key) {
             case 'ArrowLeft': event.preventDefault(); leftAction(); break;

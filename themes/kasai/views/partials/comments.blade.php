@@ -41,7 +41,7 @@
                 <div class="comment-signed-out" role="status">Your account does not have permission to post comments.</div>
             @endif
         @else
-            <div class="comment-signed-out"><a href="{{ route('login') }}">Sign in</a> to join the discussion. Comments remain readable without an account.</div>
+            <div class="comment-signed-out"><a href="{{ route('login', ['return_to' => request()->getRequestUri()]) }}">Sign in</a> to join the discussion. Comments remain readable without an account.</div>
         @endif
 
         @if ($comments->isEmpty())

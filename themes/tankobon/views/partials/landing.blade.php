@@ -19,6 +19,9 @@
         <div class="vol-info">
             <p class="eyebrow">Now reading</p>
             <h1 class="vol-title">{{ $series->title }}</h1>
+            @if (filled(data_get($series->alternate_titles, '0.title')))
+                <p class="vol-by">{{ data_get($series->alternate_titles, '0.title') }}</p>
+            @endif
             <p class="vol-by">
                 by {{ $series->author ?? 'Unknown' }}@if ($series->artist && $series->artist !== $series->author) · art by {{ $series->artist }}@endif@if ($series->year) · {{ $series->year }}@endif
             </p>
@@ -69,7 +72,7 @@
                             <a href="{{ route('reader', [$series, $chapter->displayNumber()]) }}">
                                 <span class="num">{{ $chapter->displayNumber() }}</span>
                                 <span class="ct"><x-chapter-badges :labels="$badges[$chapter->id] ?? []" />{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
-                                <span class="cmeta">{{ $chapter->pages_count }} pages · {{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
+                                <span class="cmeta">@if ($chapter->language){{ $chapter->language }} · @endif{{ $chapter->pages_count }} pages · {{ \App\Support\Koma::timeAgo($chapter->published_at) }}</span>
                             </a>
                         </li>
                     @endforeach

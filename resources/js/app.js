@@ -1,9 +1,18 @@
 import './bootstrap';
 
+// Waits before a page transfer that failed is tried again by itself.
+const TRANSFER_RETRY_DELAYS = [2000, 8000, 20000];
+
+// The longest wait for a browser that says it is offline.
+const OFFLINE_WAIT = 600000;
+
+// The requests Livewire sends for each file besides the file itself.
+const UPLOAD_CALLS = ['_startUpload', '_finishUpload', '_uploadErrored'];
+
 document.addEventListener('alpine:init', () => {
-    window.Alpine.data('chapterUploadRecovery', (initialReady, initialFailed) => ({
-        readyCount: initialReady,
-        failedCount: initialFailed,
+    window.Alpine.data('chapterUploadRecovery', (maxTransferBytes = Infinity) => ({
+        readyCount: 0,
+        failedCount: 0,
         transferItems: [],
         clientFailures: [],
         transferring: false,
@@ -11,6 +20,13 @@ document.addEventListener('alpine:init', () => {
         saving: false,
         savingAction: null,
         pendingClientRetryId: null,
+
+        // The counts are not in x-data, because Alpine starts the component
+        // over when that attribute changes, in the middle of an upload.
+        init() {
+            this.readyCount = Number(this.$el.dataset.ready || 0);
+            this.failedCount = Number(this.$el.dataset.failed || 0);
+        },
 
         get aggregateProgress() {
             if (this.transferItems.length === 0) return 0;
@@ -82,21 +98,104 @@ document.addEventListener('alpine:init', () => {
             this.transferring = true;
             this.processing = false;
 
-            files.forEach((file, index) => {
-                const itemId = this.transferItems[index].id;
-                const property = serverFailureId === null
-                    ? 'incoming'
-                    : `retryIncoming.${serverFailureId}`;
+            this.sendInOrder(files, serverFailureId === null ? 'incoming' : `retryIncoming.${serverFailureId}`);
+        },
+
+        // One page at a time, so a page that is tried again keeps its place.
+        async sendInOrder(files, property) {
+            const itemIds = this.transferItems.map(item => item.id);
+            let connectionWorks = true;
+
+            for (const [index, file] of files.entries()) {
+                const itemId = itemIds[index];
+                // A file over the server's limit fails every time, and after one
+                // page used up its tries the next ones get a single try each.
+                const delays = file.size <= maxTransferBytes && connectionWorks ? [...TRANSFER_RETRY_DELAYS] : [];
+                let result = await this.sendOnce(property, file, itemId);
+
+                while (result === 'failed' && delays.length > 0) {
+                    this.markTransfer(itemId, 'waiting');
+                    await this.waitToRetry(delays.shift());
+                    this.markTransfer(itemId, 'transferring');
+                    result = await this.sendOnce(property, file, itemId);
+                }
+
+                if (result === 'expired') {
+                    files.slice(index).forEach((rest, offset) => this.failTransfer(
+                        itemIds[index + offset],
+                        rest.name,
+                        'Your session has ended. Reload the page, sign in, and select the pages again.',
+                    ));
+
+                    return;
+                }
+
+                if (result === 'sent') {
+                    connectionWorks = true;
+                    this.finishTransfer(itemId);
+                } else if (result === 'cancelled') {
+                    this.failTransfer(itemId, file.name, 'Transfer cancelled. Select the file to retry.');
+                } else {
+                    connectionWorks = connectionWorks && file.size > maxTransferBytes;
+                    this.failTransfer(itemId, file.name);
+                }
+            }
+        },
+
+        waitToRetry(delay) {
+            return new Promise(resolve => window.setTimeout(() => {
+                if (navigator.onLine) return resolve();
+
+                window.addEventListener('online', resolve, { once: true });
+                window.setTimeout(resolve, OFFLINE_WAIT);
+            }, delay));
+        },
+
+        sendOnce(property, file, itemId) {
+            return new Promise(resolve => {
+                let lost = null;
+                const finish = result => {
+                    stopWatching();
+                    resolve(result);
+                };
+
+                // When one of these requests fails, Livewire calls none of the
+                // callbacks below and holds back every later upload. Cancelling
+                // clears its queue, so the page can be sent again.
+                const giveUp = result => {
+                    lost = result;
+                    this.$wire.$cancelUpload(property);
+                };
+                const stopWatching = this.$wire.$intercept(({ action, onError, onFailure }) => {
+                    if (! UPLOAD_CALLS.includes(action.name) || action.params[0] !== property) return;
+
+                    onFailure(() => giveUp('failed'));
+                    onError(({ response, preventDefault }) => {
+                        if ([401, 403, 419].includes(response.status)) return giveUp('expired');
+
+                        preventDefault();
+                        giveUp('failed');
+                    });
+                });
 
                 this.$wire.$upload(
                     property,
                     file,
-                    () => this.finishTransfer(itemId),
-                    () => this.failTransfer(itemId, file.name),
+                    () => finish('sent'),
+                    () => finish('failed'),
                     event => this.progressTransfer(itemId, event.detail.progress),
-                    () => this.failTransfer(itemId, file.name, 'Transfer cancelled. Select the file to retry.'),
+                    () => finish(lost ?? 'cancelled'),
                 );
             });
+        },
+
+        markTransfer(itemId, state) {
+            const item = this.transferItems.find(candidate => candidate.id === itemId);
+
+            if (item) {
+                item.progress = 0;
+                item.state = state;
+            }
         },
 
         progressTransfer(itemId, progress) {
@@ -146,7 +245,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         completeTransferBatchIfReady() {
-            const complete = this.transferItems.every(item => item.state !== 'transferring');
+            const complete = this.transferItems.every(item => ! ['transferring', 'waiting'].includes(item.state));
 
             if (! complete) return;
 

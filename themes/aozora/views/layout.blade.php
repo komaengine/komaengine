@@ -48,7 +48,7 @@
             <div class="header-actions">
                 <form action="{{ route('browse') }}" method="GET" class="search">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9aa1ac" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                    <input type="search" name="q" placeholder="Search manga…" value="{{ request('q') }}">
+                    <input type="search" name="q" placeholder="Search manga…" value="{{ $q ?? '' }}">
                 </form>
                 @auth
                     @if (auth()->user()->canAccessAdmin())

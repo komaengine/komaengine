@@ -7,6 +7,7 @@ use App\Engine\Health\Heartbeats;
 use App\Engine\Settings\Settings as SettingsStore;
 use App\Engine\Settings\SettingsConfigBridge;
 use App\Engine\Settings\SettingsSchema;
+use App\Install\RobotsFile;
 use App\Jobs\MigrateMediaStorage;
 use App\Media\ImageProcessingException;
 use App\Media\MediaCdn;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -184,6 +186,7 @@ class Settings extends Component
     {
         Gate::authorize('manage_settings');
 
+        $this->restoreHiddenValues($settings);
         $this->validate($this->rules(), [], $this->validationAttributes());
 
         if ($this->tab === 'permalinks' && ! $this->validatePermalinkBases()) {
@@ -250,7 +253,40 @@ class Settings extends Component
             Artisan::call('route:clear');
         }
 
+        // A queue worker reads the settings once, when it starts. Ask it to
+        // start again after its current job, so mail it sends uses the new ones.
+        Artisan::call('queue:restart');
+
+        if (array_key_exists('discourage_search_engines', $store)
+            && ! app(RobotsFile::class)->follow((bool) $store['discourage_search_engines'])) {
+            $this->addError('values.discourage_search_engines', 'The setting is saved, but public/robots.txt cannot be written and still says the opposite. Change or delete that file on the server.');
+        }
+
         session()->flash('status', SettingsSchema::tabs()[$this->tab].' settings saved.');
+    }
+
+    /**
+     * A field the form hides cannot show an error, so a value its rules refuse
+     * goes back to the saved one instead of holding up the save.
+     */
+    protected function restoreHiddenValues(SettingsStore $settings): void
+    {
+        $fields = SettingsSchema::fields();
+        $rules = $this->rules();
+
+        foreach (SettingsSchema::keysForTab($this->tab) as $key) {
+            $depends = $fields[$key]['depends'] ?? [];
+            $watched = (string) ($this->values[array_key_first($depends) ?? ''] ?? '');
+
+            if ($depends === [] || in_array($watched, array_map('strval', (array) reset($depends)), true)
+                || Validator::make(['values' => $this->values], ['values.'.$key => $rules['values.'.$key]])->passes()) {
+                continue;
+            }
+
+            $this->values[$key] = ($fields[$key]['secret'] ?? false)
+                ? ($settings->hasSecret($key) ? self::SECRET_PLACEHOLDER : '')
+                : $this->savedValue($settings, $key, $fields[$key], SettingsSchema::defaults());
+        }
     }
 
     /**

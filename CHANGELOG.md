@@ -3,6 +3,86 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.4.3
+
+Fixes from going through all of KomaEngine 1.4.2 in search of faults. The ones
+to know about: times on a site that is not on UTC, long chapters that stopped
+uploading part way, and **Replace selected** opening locked chapters. There is
+no new migration and no new setting.
+
+### Fixed: publishing
+
+- On a site whose **Timezone** is not UTC, a scheduled chapter went out hours
+  early or late, an imported archive could stay hidden for hours, and an API
+  token expired at the wrong time.
+- The uploader stopped after about 60 pages in a minute and lost the rest. It
+  now sends the pages one after another, up to 1,200 in a minute, and tries a
+  page again when the connection drops.
+- The bulk upload API saved a chapter short when a request held more files than
+  PHP's `max_file_uploads` (20 by default, 100 in the Docker image). It now
+  refuses the request and says why.
+- An Uploader who saved a chapter landed on an error page.
+- One plugin error stopped every other chapter that was due from going out, and
+  a plugin could announce a chapter of a batch that then failed.
+- Still images were refused as animated when their title or pixels happened to
+  spell an animation marker, such as a WebP titled "ANIME".
+- Chapter numbers with more than two decimals or above 999999.99 are refused.
+  The reader could not open them.
+
+### Fixed: import and export
+
+- **Replace selected** made new chapters, so members-only and paid chapters
+  opened to everyone, and comments were left behind without a chapter. The
+  series now keeps its chapters where the numbers match, with their comments
+  and access rules. Chapters that are not in the archive are deleted.
+- Gallery ZIPs with `.jpeg` pages, or with very many artists, franchises, or
+  characters, were refused.
+- The series form let you save entries that an export then refused.
+
+### Fixed: reading
+
+- In all four themes, pages looked stretched in webtoon mode on a phone. The
+  next pages now load ahead, switching the mode keeps your place, and the arrow
+  keys still work after you press a mode button.
+- Tankōbon: comments below a chapter could not be used, the reader's buttons did
+  not fit on a phone, and the menu was missing there. It also shows the
+  alternate title and chapter languages now. Aozora has its search on phones.
+- Search finds alternate titles, and `%` and `_` are ordinary characters.
+- Signing in from the comments brings you back to the page. Editing, deleting,
+  or reporting a comment keeps you on its page of the discussion.
+- A comment that waits for a moderator says so, commenting too fast keeps what
+  you typed, and ordinary sentences with "data:" are accepted.
+- Styles load, and the age question returns to the right page, on a site
+  installed in a folder such as `example.com/comics`.
+
+### Fixed: admin
+
+- Genres, Tags, Users & Roles, Extensions, the page manager, and Members-only
+  chapters did not say whether an action worked. They do now.
+- An image format the browser cannot preview, such as HEIC, broke the series
+  form when chosen as a cover.
+- Pictures in the page manager of a mature series were blank for editors.
+- **Discourage search engines** had no effect after an install that had it on:
+  the `robots.txt` that the installer wrote stayed as it was.
+- An invalid value in a hidden mail field stopped the settings from being saved,
+  and queue workers kept the old mail settings until they were restarted.
+- The installer damaged a database password with a `$` or a backslash and digit
+  in it, and ignored the language you chose.
+- `koma:doctor` names a CDN address that cannot be used. Every admin page has
+  its own title.
+
+### Upgrade notes
+
+- One-click updates to 1.4.3 start from 1.3.1, as for 1.4.2.
+- If your **Timezone** is not UTC, look at the chapters that are scheduled now
+  and at tokens with an expiry date. They keep the wrong time from before:
+  schedule those chapters again and make those tokens again.
+- Changing **Timezone** still moves dates that are already saved. Choose it
+  before you publish.
+- `chapter.published` and `chapter.scheduled` run after the last chapter of a
+  bulk API request is stored. After **Replace selected**, chapters keep their
+  IDs, and `chapter.deleted` runs for each one that is removed.
+
 ## 1.4.2
 
 A security update for Livewire, the library behind KomaEngine's admin

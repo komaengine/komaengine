@@ -44,9 +44,9 @@ Fields:
 
 | Field | Required | Description |
 |---|---:|---|
-| `publish` | No | Batch default. Send `true`, `false`, `1`, or `0`; defaults to `false`. |
+| `publish` | No | Batch default. Send `true`, `false`, `1`, or `0`. Without it, new chapters follow **Settings → Publishing**. |
 | `publish_at` | No | Batch scheduling default as a future ISO-8601 timestamp. When present, chapters are scheduled rather than published immediately. |
-| `chapters[n][number]` | Yes | Non-negative chapter number; decimals such as `10.5` are supported. |
+| `chapters[n][number]` | Yes | Chapter number from 0 to 999999.99, with up to two decimals, such as `10.5`. |
 | `chapters[n][title]` | No | Chapter title, up to 255 characters. |
 | `chapters[n][scanlation_group]` | No | Group/credit, up to 255 characters. |
 | `chapters[n][language]` | No | Chapter content language, such as `en`, `ja`, or `pt-BR`. |
@@ -58,7 +58,9 @@ The default application limits are 25 chapters per request, 500 pages per
 chapter, 20 MiB per image, and 20,000 pixels per dimension. They are configured
 under `uploads` in `config/koma.php`. PHP/web-server limits such as
 `post_max_size`, `upload_max_filesize`, `max_file_uploads`, and request timeouts
-must also be large enough for the chosen batch size.
+must also be large enough for the chosen batch size. A request with more files
+than `max_file_uploads` is refused with a 422 and nothing is saved, because PHP
+leaves the rest out.
 
 Accepted pages pass through the shared image processor. New output uses WebP
 when GD supports it and is bounded by the `koma.images.pages` dimensions without

@@ -56,28 +56,15 @@ class MatureContentAccess
 
     public function rememberIntended(Request $request, ?string $path): void
     {
-        if ($safePath = $this->safeLocalPath($path)) {
+        if ($safePath = LocalPath::safe($path)) {
             $request->session()->put(self::INTENDED_SESSION_KEY, $safePath);
         }
     }
 
     public function pullIntended(Request $request, string $fallback): string
     {
-        $path = $request->session()->pull(self::INTENDED_SESSION_KEY);
+        $path = LocalPath::safe($request->session()->pull(self::INTENDED_SESSION_KEY));
 
-        return $this->safeLocalPath(is_string($path) ? $path : null) ?? $fallback;
-    }
-
-    protected function safeLocalPath(?string $path): ?string
-    {
-        if ($path === null
-            || ! str_starts_with($path, '/')
-            || str_starts_with($path, '//')
-            || str_contains($path, '\\')
-            || preg_match('/[\x00-\x1F\x7F]/', $path)) {
-            return null;
-        }
-
-        return $path;
+        return $path === null ? $fallback : LocalPath::url($request, $path);
     }
 }

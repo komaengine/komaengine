@@ -17,7 +17,8 @@ class CommentText
 
     public function validationError(string $body): ?string
     {
-        if (preg_match('/\b(?:javascript|data|vbscript):/iu', $body) === 1) {
+        // With a space after the colon it is prose: "Here is the data: twelve chapters."
+        if (preg_match('/\b(?:javascript|data|vbscript):(?=\S)/iu', $body) === 1) {
             return 'Comments may contain only plain-text HTTP or HTTPS links.';
         }
 

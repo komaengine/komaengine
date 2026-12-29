@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Models\Chapter;
 use App\Models\Series;
 use App\Publishing\PageUploadRules;
 use Illuminate\Foundation\Http\FormRequest;
@@ -34,6 +35,8 @@ class BulkChapterUploadRequest extends FormRequest
                 'required',
                 'numeric',
                 'min:0',
+                'max:'.Chapter::MAX_NUMBER,
+                'decimal:0,2',
                 'distinct',
                 Rule::unique('chapters', 'number')->where('series_id', $seriesId),
             ],
@@ -50,6 +53,13 @@ class BulkChapterUploadRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator) {
+            if ($this->filesWereDropped()) {
+                $validator->errors()->add('chapters', sprintf(
+                    'This server accepts %d files in one request and dropped the rest, so nothing was saved. Send fewer pages, or raise max_file_uploads in PHP.',
+                    (int) ini_get('max_file_uploads'),
+                ));
+            }
+
             $batchPublishWasFalse = $this->exists('publish') && $this->input('publish') === false;
             $batchPublishAt = $this->input('publish_at');
 
@@ -81,6 +91,16 @@ class BulkChapterUploadRequest extends FormRequest
                 }
             }
         });
+    }
+
+    /**
+     * Past max_file_uploads PHP leaves files out of the request and only raises
+     * a warning, before Laravel starts, so a chapter would be stored short.
+     * bootstrap/app.php keeps that warning.
+     */
+    protected function filesWereDropped(): bool
+    {
+        return str_contains(KOMA_STARTUP_WARNING, 'allowable file uploads has been exceeded');
     }
 
     /**

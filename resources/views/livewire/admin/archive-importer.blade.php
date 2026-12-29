@@ -166,7 +166,7 @@
 
                     <label class="mt-3 flex items-start gap-2 text-[12px] font-semibold leading-5 text-[#6d3329]">
                         <input name="replace_confirmed" value="1" type="checkbox" @checked(old('replace_confirmed')) class="mt-1 rounded border-koma/40 text-koma">
-                        <span>I confirm the selected series, all of its chapters, and its media will be replaced only after the imported copy is durable.</span>
+                        <span>I confirm the selected series will be replaced once the imported copy is safely stored. Chapters with the same number keep their comments and their access rules; chapters that are not in the archive are deleted with their comments.</span>
                     </label>
                     @error('replace_confirmed') <p class="mt-1.5 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
                     </div>

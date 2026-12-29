@@ -33,6 +33,7 @@
     @if ($accent)
         <style>:root { --accent: {!! $accent !!}; }</style>
     @endif
+    <x-site-icon />
 </head>
 <body class="reader">
     <header class="reader-bar" id="readerBar">
@@ -64,7 +65,7 @@
         @forelse ($pages as $index => $page)
             <div @class(['page', 'current' => $readerMode !== 'vertical' && $index === 0]) data-index="{{ $index }}">
                 @if ($page['available'])
-                    <img @if ($index < 2) src="{{ $page['url'] }}" @else data-src="{{ $page['url'] }}" @endif alt="Page {{ $index + 1 }}" loading="lazy" @if ($page['w']) width="{{ $page['w'] }}" height="{{ $page['h'] }}" @endif>
+                    <img @if ($index < 2) src="{{ $page['url'] }}" @else data-src="{{ $page['url'] }}" @endif alt="Page {{ $index + 1 }}" loading="{{ $index === 0 ? 'eager' : 'lazy' }}" @if ($page['w']) width="{{ $page['w'] }}" height="{{ $page['h'] }}" @endif>
                 @else
                     <div class="reader-missing" role="img" aria-label="Page {{ $index + 1 }} image unavailable"><strong>Page {{ $index + 1 }} is unavailable.</strong><span>The source image is missing from storage.</span></div>
                 @endif

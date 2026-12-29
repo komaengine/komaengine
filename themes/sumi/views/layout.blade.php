@@ -56,7 +56,7 @@
             <form action="{{ route('browse') }}" method="GET" class="top-search" role="search">
                 <label class="sr-only" for="sumi-search">Search manga</label>
                 <button class="top-search-submit" type="submit" aria-label="Search">⌕</button>
-                <input id="sumi-search" type="search" name="q" placeholder="Search titles, authors, artists" value="{{ request('q') }}">
+                <input id="sumi-search" type="search" name="q" placeholder="Search titles, authors, artists" value="{{ $q ?? '' }}">
             </form>
             <div class="top-actions">
                 @auth

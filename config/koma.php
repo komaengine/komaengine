@@ -53,6 +53,8 @@ return [
         // Lets the uploader return per-file recovery feedback just above the
         // durable 20 MB limit instead of failing an entire browser selection.
         'page_temporary_max_kb' => 25600,
+        // Pages one person may send from the uploader in a minute.
+        'page_requests_per_minute' => 1200,
         'page_max_width' => 20000,
         'page_max_height' => 20000,
         'bulk_max_chapters' => 25,

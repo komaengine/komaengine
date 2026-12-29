@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\AnimatedPng;
 use Tests\Support\FailingWritesDisk;
 
 uses(RefreshDatabase::class);
@@ -109,17 +110,39 @@ test('WebP fallback preserves an already bounded source and rejects derivative w
 
 test('corrupt and animated image payloads are rejected before persistence', function () {
     $processor = app(ImageProcessor::class);
-    $validPng = UploadedFile::fake()->image('valid.png', 100, 140);
-    $animatedBytes = file_get_contents($validPng->getRealPath()).'acTL';
 
     expect(fn () => $processor->processPage(
         UploadedFile::fake()->createWithContent('corrupt.jpg', 'not an image'),
     ))->toThrow(ImageProcessingException::class, 'JPEG, PNG, and WebP')
         ->and(fn () => $processor->processPage(
-            UploadedFile::fake()->createWithContent('animated.png', $animatedBytes),
+            UploadedFile::fake()->createWithContent('animated.png', AnimatedPng::bytes()),
         ))->toThrow(ImageProcessingException::class, 'Animated images');
 
     expect(Storage::disk('media')->allFiles())->toBe([]);
+});
+
+test('a still image is accepted whatever its title or pixels spell', function (string $name, Closure $bytes) {
+    $processed = app(ImageProcessor::class)->processPage(UploadedFile::fake()->createWithContent($name, $bytes()));
+
+    expect([$processed->width, $processed->height])->toBe([40, 60]);
+})->with([
+    'a WebP whose title says ANIME' => ['a.webp', fn () => webpWithXmp('<x:xmpmeta>ANIME NIGHTS</x:xmpmeta>')],
+    'a WebP tagged ANMF' => ['b.webp', fn () => webpWithXmp('<x:xmpmeta>ANMF!</x:xmpmeta>')],
+    'a PNG whose comment says acTL' => ['c.png', function () {
+        $png = UploadedFile::fake()->image('c.png', 40, 60)->getContent();
+
+        return substr($png, 0, 33).AnimatedPng::chunk('tEXt', "Comment\0acTL").substr($png, 33);
+    }],
+]);
+
+test('an animated WebP is refused', function () {
+    // An extended WebP: the animation flag, then the ANIM chunk before the frames.
+    $body = 'WEBPVP8X'.pack('V', 10).chr(0x02)."\0\0\0".substr(pack('V', 39), 0, 3).substr(pack('V', 59), 0, 3)
+        .'ANIM'.pack('V', 6)."\0\0\0\0\0\0".substr(webpBytes(), 12);
+    $file = UploadedFile::fake()->createWithContent('moving.webp', 'RIFF'.pack('V', strlen($body)).$body);
+
+    expect(fn () => app(ImageProcessor::class)->processPage($file))
+        ->toThrow(ImageProcessingException::class, 'Animated images');
 });
 
 test('cover processing enforces crop bounds and creates fixed-aspect derivatives', function () {
@@ -332,4 +355,22 @@ function imageTestJpegWithOrientation(string $jpeg, int $orientation): string
     $segment = "\xFF\xE1".pack('n', strlen($payload) + 2).$payload;
 
     return substr($jpeg, 0, 2).$segment.substr($jpeg, 2);
+}
+
+function webpBytes(): string
+{
+    ob_start();
+    imagewebp(imagecreatetruecolor(40, 60), null, 80);
+
+    return ob_get_clean();
+}
+
+/** A still WebP in the extended format with an XMP packet, as image editors write one. */
+function webpWithXmp(string $xmp): string
+{
+    $body = 'WEBPVP8X'.pack('V', 10).chr(0x04)."\0\0\0".substr(pack('V', 39), 0, 3).substr(pack('V', 59), 0, 3)
+        .substr(webpBytes(), 12)
+        .'XMP '.pack('V', strlen($xmp)).$xmp.(strlen($xmp) % 2 ? "\0" : '');
+
+    return 'RIFF'.pack('V', strlen($body)).$body;
 }

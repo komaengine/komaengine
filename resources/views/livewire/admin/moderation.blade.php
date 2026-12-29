@@ -47,7 +47,7 @@
         </label>
         <button type="submit" wire:confirm="Apply this moderation action to every selected comment?"
                 class="min-h-11 rounded-[10px] bg-koma px-5 text-sm font-extrabold text-white hover:bg-koma-hover disabled:opacity-60">
-            Apply to {{ count($selected) }}
+            Apply to <span x-text="$wire.selected.length">{{ count($selected) }}</span>
         </button>
         @error('selected') <span class="text-xs font-semibold text-koma sm:col-span-3">{{ $message }}</span> @enderror
         @error('auditNote') <span class="text-xs font-semibold text-koma sm:col-span-3">{{ $message }}</span> @enderror

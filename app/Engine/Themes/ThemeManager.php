@@ -360,9 +360,10 @@ class ThemeManager
 
         // Relative URL so CSS/JS load on whatever host serves the app (MAMP, artisan
         // serve, Docker, flat-file) without depending on APP_URL being exact. The
+        // base path is the folder of a site that is not at the root of its host. The
         // theme slug is part of the cache key so switching between themes cannot
         // reuse another theme's immutable CSS/JS response when mtimes match.
-        return '/theme-assets/'.$file.'?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        return request()->getBasePath().'/theme-assets/'.$file.'?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**

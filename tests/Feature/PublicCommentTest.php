@@ -324,9 +324,16 @@ class PublicCommentTest extends TestCase
                 ->assertRedirect();
         }
 
-        $this->actingAs($this->member)
+        $page = route('series.show', $this->series);
+        $this->actingAs($this->member)->from($page)
             ->post(route('comments.series.store', $this->series), ['body' => 'One too many'])
+            ->assertRedirect($page.'#comments')
+            ->assertSessionHasErrors('body')
+            ->assertSessionHasInput('body', 'One too many');
+        $this->actingAs($this->member)
+            ->postJson(route('comments.series.store', $this->series), ['body' => 'One too many'])
             ->assertTooManyRequests();
+        $this->assertDatabaseCount('comments', $limit);
         $this->actingAs($this->otherMember)
             ->post(route('comments.series.store', $this->series), $this->cleanPayload('Independent account'))
             ->assertRedirect();

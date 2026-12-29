@@ -20,6 +20,12 @@ class EnsureMatureContentAccess
             return $next($request);
         }
 
+        // The page manager and the covers in the admin show an editor their own
+        // work. Reading the series still asks for the confirmation.
+        if ($request->routeIs('media.*') && $request->user()?->can('edit_series')) {
+            return $next($request);
+        }
+
         if ($request->expectsJson()) {
             return response()->json([
                 'message' => 'Age confirmation is required to access this series.',
@@ -27,7 +33,10 @@ class EnsureMatureContentAccess
             ], 403);
         }
 
-        $this->access->rememberIntended($request, $request->getRequestUri());
+        // A blocked form post cannot be opened again, so its series is.
+        $this->access->rememberIntended($request, $request->isMethodSafe()
+            ? $request->getRequestUri()
+            : parse_url(route('series.show', $series), PHP_URL_PATH));
 
         return redirect()->route('mature.confirmation');
     }

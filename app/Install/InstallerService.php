@@ -131,7 +131,8 @@ class InstallerService
 
                     $settings->setMany([
                         'installed_version' => (string) config('koma.version'),
-                        'locale' => $data['language'],
+                        // Settings names the languages with a hyphen: pt-BR.
+                        'site_language' => str_replace('_', '-', $data['language']),
                         'site_title' => $data['site_title'],
                         'tagline' => '',
                         'app_url' => $data['app_url'],
@@ -412,19 +413,16 @@ class InstallerService
             return;
         }
 
-        $path = public_path('robots.txt');
+        $robots = app(RobotsFile::class);
 
-        if (file_exists($path) && ! is_writable($path)) {
+        if ($robots->exists() && ! $robots->writable()) {
             throw new InstallationException(
                 'ROBOTS_NOT_WRITABLE',
                 'robots.txt is not writable. Correct its permissions and retry.',
             );
         }
 
-        File::put($path, $discourage
-            ? "User-agent: *\nDisallow: /\n"
-            : "User-agent: *\nDisallow:\n"
-        );
+        $robots->write($discourage);
     }
 
     protected function ensureNotInstalled(): void

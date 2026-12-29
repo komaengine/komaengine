@@ -231,10 +231,36 @@ class ImageProcessor
     protected function isAnimated(string $bytes, string $mime): bool
     {
         return match ($mime) {
-            'image/png' => str_contains($bytes, 'acTL'),
-            'image/webp' => str_contains($bytes, 'ANIM') || str_contains($bytes, 'ANMF'),
+            'image/png' => $this->hasChunk($bytes, 8, 'N', ['acTL']),
+            'image/webp' => $this->hasChunk($bytes, 12, 'V', ['ANIM', 'ANMF']),
             default => false,
         };
+    }
+
+    /**
+     * Whether a PNG or WebP holds one of these chunks. Only chunk names count:
+     * a title or the pixels of a still image can spell them too.
+     *
+     * @param  'N'|'V'  $order  PNG: length, name, data, CRC. WebP: name, length, data padded to even.
+     * @param  list<string>  $names
+     */
+    protected function hasChunk(string $bytes, int $offset, string $order, array $names): bool
+    {
+        $end = strlen($bytes) - 8;
+
+        while ($offset <= $end) {
+            $png = $order === 'N';
+            $name = substr($bytes, $offset + ($png ? 4 : 0), 4);
+
+            if (in_array($name, $names, true)) {
+                return true;
+            }
+
+            $length = unpack($order, $bytes, $offset + ($png ? 0 : 4))[1];
+            $offset += 8 + $length + ($png ? 4 : $length % 2);
+        }
+
+        return false;
     }
 
     protected function orient(GdImage $image, UploadedFile $file, string $mime): GdImage

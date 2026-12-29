@@ -1,6 +1,7 @@
 <?php
 
 use App\Engine\Settings\Settings;
+use App\Engine\Settings\SettingsConfigBridge;
 use App\Http\Middleware\EnsureKomaInstalled;
 use App\Install\EnvironmentWriter;
 use App\Install\InstallationException;
@@ -103,6 +104,25 @@ test('installer can test sqlite and create the first admin', function () {
 
     $this->get(route('install'))->assertRedirect(route('admin.dashboard'));
 });
+
+test('the language chosen in the installer is the language of the site', function (string $chosen, string $locale) {
+    app(InstallerService::class)->install([
+        'language' => $chosen,
+        'db_connection' => 'sqlite', 'db_host' => '127.0.0.1', 'db_port' => '3306', 'db_database' => ':memory:',
+        'db_username' => '', 'db_password' => '', 'db_prefix' => '', 'storage_driver' => 'local',
+        'site_title' => 'Koma', 'app_url' => 'http://koma.test', 'default_direction' => 'rtl',
+        'mature_gate' => true, 'discourage_indexing' => false,
+        'admin_name' => 'Owner', 'admin_email' => 'owner@koma.test', 'admin_password' => 'correct-horse-1',
+    ]);
+
+    // The next request.
+    app()->setLocale('en');
+    app(Settings::class)->flush();
+    app(SettingsConfigBridge::class)->apply();
+
+    expect(app(Settings::class)->get('site_language'))->toBe($locale)
+        ->and(app()->getLocale())->toBe($locale);
+})->with([['ja', 'ja'], ['pt_BR', 'pt-BR']]);
 
 test('update checks stay off unless the installer checkbox is ticked', function () {
     app(InstallerService::class)->install([...installerPayload(), 'check_for_updates' => true]);

@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin;
 
+use App\Archives\ArchiveUploadLimits;
 use App\Media\ImageProcessingException;
 use App\Media\ImageProcessor;
 use App\Media\Migration\MediaWritesFrozen;
@@ -11,6 +12,7 @@ use App\Publishing\ChapterUploadService;
 use App\Publishing\PageUploadRules;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -214,7 +216,7 @@ class Uploader extends Component
             $validated = $this->validate([
                 'seriesId' => ['required', 'exists:series,id'],
                 'number' => [
-                    'required', 'numeric', 'min:0',
+                    'required', 'numeric', 'min:0', 'max:'.Chapter::MAX_NUMBER, 'decimal:0,2',
                     Rule::unique('chapters', 'number')->where('series_id', $this->seriesId),
                 ],
                 'chapterTitle' => ['nullable', 'string', 'max:255'],
@@ -243,7 +245,7 @@ class Uploader extends Component
                 'Y-m-d\TH:i',
                 $validated['publishAt'],
                 config('app.timezone'),
-            )->utc()
+            )
             : null;
 
         try {
@@ -297,7 +299,13 @@ class Uploader extends Component
             default => "Chapter {$chapter->displayNumber()} saved as a draft.",
         });
 
-        $this->redirect(route('admin.series.edit', $series), navigate: true);
+        // The series editor is closed to someone who may only upload.
+        $this->redirect(
+            Gate::allows('edit_series')
+                ? route('admin.series.edit', $series)
+                : route('admin.upload', ['series' => $series->id]),
+            navigate: true,
+        );
     }
 
     protected function addFailedFile(TemporaryUploadedFile $file, string $reason, int $sequence): void
@@ -373,6 +381,11 @@ class Uploader extends Component
         return view('livewire.admin.uploader', [
             'seriesList' => Series::orderBy('title')->get(['id', 'title']),
             'imageCapabilities' => app(ImageProcessor::class)->capabilities(),
+            'maxTransferBytes' => min(array_filter([
+                max((int) config('koma.uploads.page_max_kb', 20480), (int) config('koma.uploads.page_temporary_max_kb', 25600)) * 1024,
+                ArchiveUploadLimits::parseIniBytes(ini_get('upload_max_filesize')),
+                ArchiveUploadLimits::parseIniBytes(ini_get('post_max_size')),
+            ])),
         ]);
     }
 }

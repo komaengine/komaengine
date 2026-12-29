@@ -18,6 +18,7 @@ use App\Jobs\ImportSeriesArchive;
 use App\Livewire\Admin\ArchiveImporter;
 use App\Media\ImageProcessor;
 use App\Models\Chapter;
+use App\Models\Comment;
 use App\Models\Genre;
 use App\Models\Page;
 use App\Models\Series;
@@ -199,11 +200,12 @@ function p7RewriteArchive(
 }
 
 /** @return array{archive:string,page_bytes:list<string>} */
-function p7ExternalGalleryFixture(string $directory): array
+/** @param  array<string, mixed>  $overrides */
+function p7ExternalGalleryFixture(string $directory, array $overrides = [], string $extension = 'png'): array
 {
     $pageBytes = [
-        UploadedFile::fake()->image('page-0001.png', 9, 13)->getContent(),
-        UploadedFile::fake()->image('page-0002.png', 10, 14)->getContent(),
+        UploadedFile::fake()->image('page-0001.'.$extension, 9, 13)->getContent(),
+        UploadedFile::fake()->image('page-0002.'.$extension, 10, 14)->getContent(),
     ];
     $manifest = [
         'version' => 1,
@@ -221,8 +223,9 @@ function p7ExternalGalleryFixture(string $directory): array
         'franchises' => ['Example Franchise'],
         'characters' => ['Example Character'],
         'tags' => ['Romance', 'Drama'],
-        'pages' => ['page-0001.png', 'page-0002.png'],
+        'pages' => ['page-0001.'.$extension, 'page-0002.'.$extension],
     ];
+    $manifest = array_replace($manifest, $overrides);
     $archive = $directory.'/external-gallery.zip';
     $zip = new ZipArchive;
     expect($zip->open($archive, ZipArchive::CREATE | ZipArchive::OVERWRITE))->toBeTrue();
@@ -230,8 +233,8 @@ function p7ExternalGalleryFixture(string $directory): array
         $manifest,
         JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
     )."\n");
-    $zip->addFromString('pages/page-0001.png', $pageBytes[0]);
-    $zip->addFromString('pages/page-0002.png', $pageBytes[1]);
+    $zip->addFromString('pages/page-0001.'.$extension, $pageBytes[0]);
+    $zip->addFromString('pages/page-0002.'.$extension, $pageBytes[1]);
     $zip->close();
 
     return compact('archive', 'pageBytes');
@@ -590,9 +593,60 @@ test('confirmed replacement keeps the selected url until the imported copy is du
     expect($result->series->slug)->toBe('stable-url')
         ->and($result->series->title)->toBe('Portable 物語')
         ->and($result->series->chapters()->count())->toBe(3)
-        ->and(Series::query()->find($targetId))->toBeNull()
+        ->and($result->series->id)->toBe($targetId)
+        ->and(Chapter::query()->find($oldChapter->id))->toBeNull()
         ->and(Storage::disk('media')->exists('old/page.png'))->toBeFalse()
         ->and($fixture['series']->fresh())->not->toBeNull();
+});
+
+test('a gallery whose pages end in jpeg imports', function (string $extension) {
+    $fixture = p7ExternalGalleryFixture($this->archiveDirectory, extension: $extension);
+
+    expect(app(SeriesArchiveImporter::class)->import($fixture['archive'])->counts['pages'])->toBe(2);
+})->with(['jpg', 'jpeg', 'JPEG']);
+
+test('a gallery that names more people than an archive holds imports', function () {
+    $many = fn (string $label, int $count) => array_map(fn (int $n) => "{$label} {$n}", range(1, $count));
+    $fixture = p7ExternalGalleryFixture($this->archiveDirectory, [
+        'artists' => $many('Anthology Artist', 120),
+        'franchises' => $many('Franchise', 120),
+        'characters' => $many('Character', 600),
+    ]);
+
+    $series = app(SeriesArchiveImporter::class)->import($fixture['archive'])->series;
+
+    expect(mb_strlen($series->artist))->toBeLessThanOrEqual(255)
+        ->and($series->artist)->toStartWith('Anthology Artist 1, ')->toMatch('/ and \d+ more$/')
+        ->and($series->credits)->toHaveCount(100)
+        ->and($series->franchises)->toHaveCount(100)
+        ->and($series->characters)->toHaveCount(500);
+});
+
+test('a replacement keeps the rows that locks, prices, and comments belong to', function () {
+    $fixture = p7ArchiveFixture($this->archiveDirectory, 'kept-rows', false, 1);
+    $series = $fixture['series'];
+    $kept = $series->chapters()->orderBy('number')->pluck('id', 'number')->all();
+    $extra = Chapter::create(['series_id' => $series->id, 'number' => 99, 'status' => 'draft']);
+    $reader = User::factory()->create();
+    $first = Chapter::query()->findOrFail(reset($kept));
+    $first->comments()->create(['user_id' => $reader->id, 'body' => 'Still here', 'status' => 'approved']);
+    $extra->comments()->create(['user_id' => $reader->id, 'body' => 'Goes with its chapter', 'status' => 'pending']);
+    $deleted = [];
+    Hook::addAction('chapter.deleted', function () use (&$deleted) {
+        $deleted[] = 1;
+    });
+
+    $result = app(SeriesArchiveImporter::class)->import(
+        $fixture['archive'],
+        ArchiveImportPolicy::REPLACE,
+        $series->id,
+        true,
+    );
+
+    expect($result->series->id)->toBe($series->id)
+        ->and($result->series->chapters()->orderBy('number')->pluck('id', 'number')->all())->toBe($kept)
+        ->and(Comment::withTrashed()->pluck('body')->all())->toBe(['Still here'])
+        ->and($deleted)->toHaveCount(1);
 });
 
 test('corrupt zip and corrupt json are rejected before writes', function () {

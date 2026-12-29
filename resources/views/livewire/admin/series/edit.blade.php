@@ -322,7 +322,7 @@
                 <label class="mb-2.5 block text-[12px] font-bold uppercase tracking-wide text-muted">Cover art</label>
                 <div class="mb-2.5 flex aspect-[5/7] items-center justify-center overflow-hidden rounded-xl font-display text-[40px] font-extrabold text-white/50"
                      style="background: {{ $series?->coverGradient() ?? 'linear-gradient(145deg, oklch(0.66 0.15 238), oklch(0.42 0.12 210))' }}">
-                    @if ($cover)
+                    @if ($cover?->isPreviewable())
                         <img
                             src="{{ $cover->temporaryUrl() }}"
                             class="h-full w-full object-cover will-change-transform"

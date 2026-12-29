@@ -23,7 +23,7 @@
                     <div class="comment-composer-meta"><span>Plain text · up to {{ number_format(config('koma.comments.body_max_length', 2000)) }} characters</span><button class="theme-button accent" type="submit">Post comment</button></div>
                 </form>
             @else<div class="comment-signed-out" role="status">Your account does not have permission to post comments.</div>@endif
-        @else<div class="comment-signed-out"><a href="{{ route('login') }}">Sign in</a> to join the discussion. Comments remain readable without an account.</div>@endif
+        @else<div class="comment-signed-out"><a href="{{ route('login', ['return_to' => request()->getRequestUri()]) }}">Sign in</a> to join the discussion. Comments remain readable without an account.</div>@endif
         @if ($comments->isEmpty())
             <div class="comment-empty"><strong>No comments yet.</strong><span>Start a respectful conversation about this {{ $isReaderDiscussion ? 'chapter' : 'series' }}.</span></div>
         @else

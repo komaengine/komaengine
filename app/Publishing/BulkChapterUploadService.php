@@ -40,12 +40,21 @@ class BulkChapterUploadService
                             'language' => $attributes['language'] ?? null,
                         ],
                         $attributes['pages'],
-                        (bool) $attributes['publish'],
-                        $attributes['publish_at'] ?? null,
+                        false,
                     );
 
                     $createdDirectories[] = "pages/{$series->id}/{$chapter->id}";
                     $created[] = $chapter;
+                }
+
+                // Published last, so a plugin never announces a chapter that
+                // goes away because a later one in the batch failed.
+                foreach (array_values($chapters) as $index => $attributes) {
+                    if (($attributes['publish_at'] ?? null) !== null) {
+                        $created[$index]->scheduleFor($attributes['publish_at']);
+                    } elseif ($attributes['publish']) {
+                        $created[$index]->publish();
+                    }
                 }
 
                 return $created;

@@ -64,21 +64,20 @@
         : (validMode(cfg.direction) ? cfg.direction : 'rtl');
     var mode = cfg.authenticated ? serverMode : (readStoredMode() || serverMode);
 
-    // Signed-in loads are server-authoritative; this cache keeps later anonymous
-    // transitions on the same device responsive without overriding the account.
-    if (cfg.authenticated) storeMode(mode);
-
     /* ---- image loading / preloading ---- */
-    function loadImage(i) {
+    function loadImage(i, now) {
         if (i < 0 || i >= total) return;
         var img = pageEls[i].querySelector('img');
-        if (img && !img.src && img.dataset.src) img.src = img.dataset.src;
+        if (!img) return;
+        // A lazy image on a hidden page is not fetched until the page is shown.
+        if (now) img.loading = 'eager';
+        if (!img.src && img.dataset.src) img.src = img.dataset.src;
     }
     function preloadAround(i) {
-        loadImage(i);
-        loadImage(i + 1);
-        loadImage(i + 2);
-        loadImage(i - 1);
+        loadImage(i, true);
+        loadImage(i + 1, true);
+        loadImage(i + 2, true);
+        loadImage(i - 1, true);
     }
     function loadAll() {
         for (var i = 0; i < total; i++) loadImage(i);
@@ -111,8 +110,18 @@
     function rightAction() { mode === 'ltr' ? advance() : retreat(); }
 
     /* ---- mode switching ---- */
+    /* The page across the middle of the window in vertical mode. */
+    function pageInView() {
+        for (var i = 0; i < total; i++) {
+            if (pageEls[i].getBoundingClientRect().bottom > window.innerHeight / 2) return i;
+        }
+        return Math.max(0, total - 1);
+    }
+
     function applyMode(next) {
         if (!validMode(next)) return;
+        var changed = next !== mode;
+        if (changed && mode === 'vertical') current = pageInView();
         mode = next;
         modeBtns.forEach(function (b) {
             var active = b.dataset.mode === mode;
@@ -137,6 +146,7 @@
             counter.style.display = 'none';
             pageEls.forEach(function (el) { el.classList.remove('current'); });
             loadAll();
+            if (changed && current > 0) pageEls[current].scrollIntoView();
         }
     }
 
@@ -193,9 +203,14 @@
 
     /* ---- keyboard ---- */
     document.addEventListener('keydown', function (e) {
+        // Leave browser shortcuts such as Alt+Left (back) alone.
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
         var target = e.target;
         if (target && typeof target.matches === 'function'
-            && (target.matches('input, textarea, select, button') || target.isContentEditable)) return;
+            && (target.matches('input, textarea, select, button') || target.isContentEditable)) {
+            // A mode button keeps the focus after a click; the arrows still turn pages.
+            if (!modeGroup || !modeGroup.contains(target) || e.key === ' ') return;
+        }
         if (mode === 'vertical') return; // let the browser scroll
         switch (e.key) {
             case 'ArrowLeft': e.preventDefault(); leftAction(); break;

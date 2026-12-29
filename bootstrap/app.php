@@ -6,6 +6,11 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\Request;
 
+// What PHP warned about before the first line ran, such as files it left out of
+// the request. Kept now, because any later warning takes its place, even a
+// suppressed one: without an .env file, looking for it is enough.
+defined('KOMA_STARTUP_WARNING') || define('KOMA_STARTUP_WARNING', (string) (error_get_last()['message'] ?? ''));
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',

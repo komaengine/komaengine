@@ -6,12 +6,14 @@ use App\Engine\Settings\Settings;
 use App\Media\PreparedCover;
 use App\Media\SeriesCoverService;
 use App\Models\Chapter;
+use App\Models\Comment;
 use App\Models\Genre;
 use App\Models\Page;
 use App\Models\Series;
 use App\Models\Tag;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -120,15 +122,19 @@ class SeriesArchiveImporter
                         $replacementSeriesId,
                     );
 
+                    // A replaced series keeps its row, and so does each chapter
+                    // whose number is in the archive: plugins and comments refer
+                    // to those rows, so locks, prices, and unlocks stay.
+                    $existing = collect();
+
                     if ($replacement !== null) {
-                        $replacement->loadMissing('chapters.pages');
+                        $replacement->load('chapters.pages');
                         $oldMediaPaths = $this->seriesMediaPaths($replacement);
-                        $replacement->timestamps = false;
-                        $replacement->forceFill(['slug' => '__koma-replaced-'.$replacement->id.'-'.Str::lower(Str::random(12))]);
-                        $replacement->saveQuietly();
+                        $existing = $replacement->chapters->keyBy(fn (Chapter $chapter): string => $this->numberKey($chapter->number));
                     }
 
-                    $series = $this->createSeries(
+                    $series = $this->saveSeries(
+                        $replacement ?? new Series,
                         $seriesManifest,
                         $slug,
                         $coverAttributes,
@@ -138,7 +144,13 @@ class SeriesArchiveImporter
                     $this->attachTags($series, $seriesManifest['tags']);
 
                     foreach ($seriesManifest['chapters'] as $chapterManifest) {
-                        $chapter = $this->createChapter($series, $chapterManifest);
+                        $chapter = $existing->pull($this->numberKey($chapterManifest['number'])) ?? new Chapter;
+
+                        if ($chapter->exists) {
+                            $chapter->pages()->delete();
+                        }
+
+                        $this->saveChapter($chapter, $series, $chapterManifest);
 
                         foreach ($chapterManifest['pages'] as $pageManifest) {
                             $this->createPage(
@@ -149,9 +161,7 @@ class SeriesArchiveImporter
                         }
                     }
 
-                    if ($replacement !== null) {
-                        $replacement->deleteQuietly();
-                    }
+                    $this->deleteChapters($existing);
 
                     if ($committing !== null) {
                         $committing($series, $counts);
@@ -361,14 +371,14 @@ class SeriesArchiveImporter
      * @param  array<string, mixed>  $manifest
      * @param  array<string, int|string|null>  $coverAttributes
      */
-    protected function createSeries(
+    protected function saveSeries(
+        Series $series,
         array $manifest,
         string $slug,
         array $coverAttributes,
         ?array $sourceMetadata = null,
     ): Series {
         $isV2 = array_key_exists('alternate_titles', $manifest);
-        $series = new Series;
         $series->timestamps = false;
         $series->forceFill(array_merge([
             'title' => $manifest['title'],
@@ -453,9 +463,8 @@ class SeriesArchiveImporter
     }
 
     /** @param array<string, mixed> $manifest */
-    protected function createChapter(Series $series, array $manifest): Chapter
+    protected function saveChapter(Chapter $chapter, Series $series, array $manifest): void
     {
-        $chapter = new Chapter;
         $chapter->timestamps = false;
         $chapter->forceFill([
             'series_id' => $series->id,
@@ -470,8 +479,31 @@ class SeriesArchiveImporter
             'updated_at' => $this->timestamp($manifest['updated_at']),
         ]);
         $chapter->saveQuietly();
+    }
 
-        return $chapter;
+    /**
+     * Remove the chapters of a replaced series that the archive does not hold.
+     *
+     * @param  Collection<string, Chapter>  $chapters
+     */
+    protected function deleteChapters(Collection $chapters): void
+    {
+        if ($chapters->isEmpty()) {
+            return;
+        }
+
+        // Comments have no foreign key, so they would outlive the chapter.
+        Comment::withTrashed()
+            ->where('commentable_type', Chapter::class)
+            ->whereIn('commentable_id', $chapters->map->getKey()->all())
+            ->forceDelete();
+
+        $chapters->each(fn (Chapter $chapter) => $chapter->delete());
+    }
+
+    protected function numberKey(string|int|float $number): string
+    {
+        return number_format((float) $number, 2, '.', '');
     }
 
     /** @param array<string, mixed> $manifest */
@@ -547,7 +579,9 @@ class SeriesArchiveImporter
 
     protected function timestamp(string $value): CarbonImmutable
     {
-        return CarbonImmutable::createFromFormat('Y-m-d\TH:i:s\Z', $value, 'UTC');
+        // Stored as clock time in the application's zone, like every other date.
+        return CarbonImmutable::createFromFormat('Y-m-d\TH:i:s\Z', $value, 'UTC')
+            ->setTimezone(config('app.timezone'));
     }
 
     /** @param null|callable(int, string, string): void $progress */

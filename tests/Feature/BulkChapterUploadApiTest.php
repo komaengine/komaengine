@@ -6,10 +6,12 @@ use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
 use App\Models\User;
+use App\Support\Facades\Hook;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\AnimatedPng;
 
 uses(RefreshDatabase::class);
 
@@ -218,6 +220,39 @@ test('bulk endpoint rejects past schedules and publish false conflicts atomicall
         ->and(Storage::disk('media')->allFiles())->toBe([]);
 });
 
+test('a number the reader or an archive cannot hold is refused', function (string $number) {
+    $this->withToken($this->plainTextToken)
+        ->post(route('api.v1.series.chapters.bulk', $this->series), [
+            'chapters' => [bulkApiChapterPayload($number)],
+        ], ['Accept' => 'application/json'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['chapters.0.number']);
+
+    expect(Chapter::query()->count())->toBe(0);
+})->with(['10.125', '20240115']);
+
+test('a chapter of a batch that fails is never announced', function () {
+    $announced = [];
+    Hook::addAction('chapter.published', function (Chapter $chapter) use (&$announced) {
+        $announced[] = $chapter->displayNumber();
+    });
+    $animated = UploadedFile::fake()->createWithContent('b.png', AnimatedPng::bytes());
+
+    $this->withToken($this->plainTextToken)->post(route('api.v1.series.chapters.bulk', $this->series), [
+        'publish' => true,
+        'chapters' => [bulkApiChapterPayload('1'), bulkApiChapterPayload('2', [$animated])],
+    ], ['Accept' => 'application/json'])->assertUnprocessable();
+
+    expect(Chapter::query()->count())->toBe(0)->and($announced)->toBe([]);
+
+    $this->withToken($this->plainTextToken)->post(route('api.v1.series.chapters.bulk', $this->series), [
+        'publish' => true,
+        'chapters' => [bulkApiChapterPayload('1'), bulkApiChapterPayload('2')],
+    ], ['Accept' => 'application/json'])->assertCreated();
+
+    expect(Chapter::published()->count())->toBe(2)->and($announced)->toBe(['1', '2']);
+});
+
 test('validation rejects the entire batch before any chapter is stored', function () {
     $response = $this->withToken($this->plainTextToken)
         ->post(route('api.v1.series.chapters.bulk', $this->series), [
@@ -236,11 +271,7 @@ test('validation rejects the entire batch before any chapter is stored', functio
         ->and(Page::query()->count())->toBe(0)
         ->and(Storage::disk('media')->allFiles())->toBe([]);
 
-    $validPng = UploadedFile::fake()->image('animated.png', 200, 300);
-    $animatedPng = UploadedFile::fake()->createWithContent(
-        'animated.png',
-        file_get_contents($validPng->getRealPath()).'acTL',
-    );
+    $animatedPng = UploadedFile::fake()->createWithContent('animated.png', AnimatedPng::bytes(200, 300));
 
     $this->withToken($this->plainTextToken)
         ->post(route('api.v1.series.chapters.bulk', $this->series), [

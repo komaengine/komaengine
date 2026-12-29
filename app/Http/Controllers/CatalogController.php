@@ -56,9 +56,11 @@ class CatalogController extends Controller
 
     public function browse(Request $request, MatureContentAccess $access)
     {
-        $q = $request->query('q');
-        $genre = $request->query('genre');
-        $status = $request->query('status');
+        // ?q[]=… is not a search.
+        [$q, $genre, $status] = array_map(
+            fn (string $key) => is_string($value = $request->query($key)) ? $value : null,
+            ['q', 'genre', 'status'],
+        );
 
         $series = Series::query()
             ->published()

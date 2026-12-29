@@ -165,11 +165,31 @@ class Series extends Model
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($term) {
-            $q->where('title', 'like', "%{$term}%")
-                ->orWhere('author', 'like', "%{$term}%")
-                ->orWhere('artist', 'like', "%{$term}%");
+        // % and _ in what someone typed are those characters, not wildcards.
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term).'%';
+        $alternates = static::withAlternateTitle($term);
+
+        return $query->where(function (Builder $q) use ($like, $alternates) {
+            foreach (['title', 'author', 'artist'] as $column) {
+                $q->orWhereRaw($q->getGrammar()->wrap($column)." like ? escape '!'", [$like]);
+            }
+
+            $q->orWhereIn($q->qualifyColumn('id'), $alternates);
         });
+    }
+
+    /**
+     * Series with an alternate title that contains the term. Compared here
+     * because databases store the JSON's letters and case differently.
+     *
+     * @return list<int>
+     */
+    protected static function withAlternateTitle(string $term): array
+    {
+        return static::query()->whereNotNull('alternate_titles')->toBase()->pluck('alternate_titles', 'id')
+            ->filter(fn ($json) => collect((array) json_decode((string) $json, true))
+                ->contains(fn ($row) => mb_stripos((string) ($row['title'] ?? ''), $term) !== false))
+            ->keys()->all();
     }
 
     /**

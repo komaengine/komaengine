@@ -26,6 +26,9 @@ class Chapter extends Model
         self::STATUS_PUBLISHED,
     ];
 
+    /** The largest number the column holds: decimal(8, 2). */
+    public const MAX_NUMBER = '999999.99';
+
     protected $fillable = [
         'series_id', 'number', 'title', 'scanlation_group', 'language',
         'status', 'published_at', 'views',
@@ -112,7 +115,9 @@ class Chapter extends Model
 
     public function scheduleFor(CarbonInterface $publishAt): void
     {
-        $publishAt = CarbonImmutable::instance($publishAt)->utc();
+        // Eloquent stores the clock time as it is and reads it back in the
+        // application's zone, which the Timezone setting chooses.
+        $publishAt = CarbonImmutable::instance($publishAt)->setTimezone(config('app.timezone'));
 
         if ($publishAt->lessThanOrEqualTo(now())) {
             throw new InvalidArgumentException('A scheduled publication time must be in the future.');

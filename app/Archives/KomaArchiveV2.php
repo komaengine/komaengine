@@ -14,5 +14,11 @@ final class KomaArchiveV2
 
     public const ZIP_ENTRY_TIMESTAMP = KomaArchiveV1::ZIP_ENTRY_TIMESTAMP;
 
+    public const MAX_CREDITS = 100;
+
+    public const MAX_FRANCHISES = 100;
+
+    public const MAX_CHARACTERS = 500;
+
     private function __construct() {}
 }

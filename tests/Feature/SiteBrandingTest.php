@@ -11,6 +11,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Support\AnimatedPng;
 
 uses(RefreshDatabase::class);
 
@@ -98,11 +99,7 @@ test('SVG, renamed, animated, and oversized files are rejected and nothing is st
 })->with([
     'svg' => [fn () => UploadedFile::fake()->createWithContent('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), 'Upload a PNG, JPEG, or WebP image.'],
     'renamed' => [fn () => UploadedFile::fake()->createWithContent('logo.png', 'not an image at all'), 'Upload a PNG, JPEG, or WebP image between 16 and 8,000 pixels on each side.'],
-    'animated' => [function () {
-        $frame = UploadedFile::fake()->image('frame.png', 64, 64);
-
-        return UploadedFile::fake()->createWithContent('logo.png', file_get_contents($frame->getRealPath()).'acTL');
-    }, 'Animated images are not supported.'],
+    'animated' => [fn () => UploadedFile::fake()->createWithContent('logo.png', AnimatedPng::bytes(64, 64)), 'Animated images are not supported.'],
     'oversized' => [fn () => UploadedFile::fake()->image('logo.png', 64, 64)->size(5000), 'must not be greater than 4096 kilobytes'],
 ]);
 

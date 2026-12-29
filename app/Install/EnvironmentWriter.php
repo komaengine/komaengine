@@ -61,7 +61,8 @@ class EnvironmentWriter
                 $pattern = '/^'.preg_quote($key, '/').'=.*/m';
 
                 if (preg_match($pattern, $content)) {
-                    $content = preg_replace($pattern, $line, $content) ?? $content;
+                    // A callback, because $1 or \1 in a password is not a group here.
+                    $content = preg_replace_callback($pattern, fn (): string => $line, $content) ?? $content;
                 } else {
                     $content = rtrim($content).PHP_EOL.$line.PHP_EOL;
                 }
@@ -119,8 +120,9 @@ class EnvironmentWriter
             return '""';
         }
 
-        if (preg_match('/\s|#|=|"|\'/', $value)) {
-            return '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $value).'"';
+        // ${NAME} would be read as another variable, so a dollar is escaped too.
+        if (preg_match('/\s|#|=|"|\'|\$/', $value)) {
+            return '"'.str_replace(['\\', '"', '$'], ['\\\\', '\\"', '\\$'], $value).'"';
         }
 
         return $value;

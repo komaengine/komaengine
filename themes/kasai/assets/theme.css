@@ -308,10 +308,10 @@ h1, h2, h3 { color: var(--ink); font-family: var(--display); font-weight: 800; l
 .reader-stage.paged { display: grid; height: 100vh; place-items: center; overflow: hidden; padding-bottom: 8px; }
 .reader-stage.paged .page { display: none; max-height: calc(100vh - 66px); }
 .reader-stage.paged .page.current { display: block; }
-.reader-stage.paged .page img { width: auto; max-width: 100vw; max-height: calc(100vh - 66px); margin: 0 auto; }
+.reader-stage.paged .page img { width: auto; height: auto; max-width: 100vw; max-height: calc(100vh - 66px); margin: 0 auto; }
 .reader-stage.webtoon { padding-bottom: 55px; }
 .reader-stage.webtoon .page { display: block; }
-.reader-stage.webtoon .page img { width: min(780px,100%); margin: 0 auto 4px; }
+.reader-stage.webtoon .page img { width: min(780px,100%); height: auto; margin: 0 auto 4px; }
 .reader-zones { position: fixed; inset: 58px 0 8px; z-index: 20; display: flex; }
 .reader-zones .z { flex: 1; border: 0; background: transparent; cursor: pointer; }
 .reader-progress { position: fixed; right: 0; bottom: 0; left: 0; z-index: 52; height: 5px; background: rgba(255,255,255,.1); }

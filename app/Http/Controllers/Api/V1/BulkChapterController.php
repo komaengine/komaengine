@@ -31,7 +31,7 @@ class BulkChapterController extends Controller
                 ? $chapter['publish_at']
                 : $defaultPublishAt;
             $chapter['publish_at'] = $publishAt
-                ? CarbonImmutable::parse($publishAt)->utc()
+                ? CarbonImmutable::parse($publishAt)
                 : null;
             $chapter['publish'] = $publishAt
                 ? false

@@ -130,9 +130,13 @@ An import has three explicit slug-conflict policies:
 
 - **Fail safely** is the default and leaves the existing series unchanged.
 - **Create unique** creates a separate series with a numbered slug.
-- **Replace selected** requires an existing series and a confirmation. It never
-  merges chapters, preserves the selected public URL, and retains the old rows
-  and media until the imported replacement is durable.
+- **Replace selected** requires an existing series and a confirmation. It
+  preserves the selected public URL and retains the old rows and media until the
+  imported replacement is durable. A chapter whose number is in the archive takes
+  its details and pages from there and keeps its comments and whatever a plugin
+  stored for it, such as a members-only lock or a price. A chapter that is not
+  in the archive is deleted with its comments. A chapter only the archive has is
+  new, so it has no lock or price yet.
 
 Before persistence, the importer validates the complete ZIP entry list,
 manifest JSON and version, exact paths, duplicate semantic IDs/order values,
