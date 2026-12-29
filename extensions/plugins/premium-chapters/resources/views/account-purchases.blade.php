@@ -12,7 +12,7 @@
                     @else
                         A chapter that is no longer on this site
                     @endif
-                    · {{ $entitlement->revoked_at ? 'Refunded or revoked' : 'Unlocked '.$entitlement->granted_at->format('j M Y') }}
+                    · {{ $entitlement->readerStatus() }}
                 </li>
             @endforeach
         </ul>

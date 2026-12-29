@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Publishing\ChapterAccessDecision;
 use App\Support\Koma;
 use Illuminate\Support\Collection;
+use KomaEngine\PremiumChapters\Models\Subscription;
 
 /**
  * Which chapters are paid right now and who may read them anyway. Bound per
@@ -29,6 +30,9 @@ final class Paywall
     /** @var array<int, array{price: int, currency: ?string, sellable: bool, from: string, free_from: ?\Carbon\CarbonInterface}|null> */
     private array $offers = [];
 
+    /** @var array<int, bool> */
+    private array $unpaid = [];
+
     public function __construct(private readonly Entitlements $entitlements) {}
 
     public function decide(ChapterAccessDecision $decision, Chapter $chapter, ?User $viewer): ChapterAccessDecision
@@ -44,7 +48,7 @@ final class Paywall
 
         return $decision->deny(
             $viewer === null ? ChapterAccessDecision::SIGN_IN_REQUIRED : self::PURCHASE_REQUIRED,
-            $this->message($offer, $viewer !== null),
+            $this->message($offer, $viewer !== null, $viewer !== null && $this->owesSubscription($viewer)),
         );
     }
 
@@ -55,13 +59,15 @@ final class Paywall
      *
      * @param  array{price: int, currency: ?string, sellable: bool, free_from: ?\Carbon\CarbonInterface}  $offer
      */
-    public function message(array $offer, bool $signedIn): string
+    public function message(array $offer, bool $signedIn, bool $owesSubscription = false): string
     {
         $price = Currencies::format($offer['price'], (string) $offer['currency']);
         $plan = ($plan = Plan::onSale()) !== null ? Plan::label($plan) : null;
         $buy = $this->purchasable($offer);
 
         $message = match (true) {
+            $owesSubscription && $buy => "Your subscription is waiting for a payment. Pay it to read every paid chapter, or buy this chapter for {$price}.",
+            $owesSubscription => 'Your subscription is waiting for a payment. Pay it to read this and every other paid chapter.',
             $buy && $plan !== null && $signedIn => "Buy this chapter for {$price}, or subscribe for {$plan} to read every paid chapter.",
             $buy && $plan !== null => "Sign in to buy this chapter for {$price}, or to subscribe for {$plan} and read every paid chapter.",
             $buy && $signedIn => "Buy this chapter for {$price} to read it.",
@@ -74,6 +80,16 @@ final class Paywall
         return $offer['free_from'] === null
             ? $message
             : $message.' It is free for everyone from '.$offer['free_from']->format('j M Y').'.';
+    }
+
+    /**
+     * Whether the reader has a subscription that waits for a payment, as after
+     * a failed renewal. They are offered to pay it, never a second one.
+     */
+    public function owesSubscription(User $viewer): bool
+    {
+        return $this->unpaid[$viewer->getKey()] ??= Subscriptions::unpaidFor($viewer)->contains(fn (Subscription $unpaid): bool => ! Subscriptions::isMissing($unpaid))
+            && StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY) !== '';
     }
 
     /**

@@ -2,6 +2,7 @@
 
 use App\Engine\Settings\Settings;
 use App\Models\Chapter;
+use App\Publishing\ChapterBulkPublishing;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -55,7 +56,7 @@ test('changing the series days later moves no date already fixed', function () {
 });
 
 test('a chapter\'s own free date and its own price are kept', function () {
-    ChapterPrice::create(['chapter_id' => $this->draft->id, 'price' => 499, 'currency' => 'usd', 'free_from' => now()->addYear()]);
+    ChapterPrice::create(['chapter_id' => $this->draft->id, 'price' => 499, 'currency' => 'usd', 'free_from' => now()->addYear()->startOfDay()]);
     $own = freeFrom($this->draft);
 
     $this->draft->publish();
@@ -105,3 +106,66 @@ test('a failure while fixing the date never stops the chapter publishing', funct
     expect($this->draft->fresh()->status)->toBe(Chapter::STATUS_PUBLISHED);
     Exceptions::assertReported(fn (QueryException $e): bool => str_contains($e->getMessage(), 'plugin_premium_chapters_chapter_prices'));
 });
+
+test('a chapter taken down and published again gets its early access again', function (bool $bulk) {
+    $this->draft->publish();
+    $this->draft->unpublish();
+    $this->travel(20)->days();
+
+    $bulk ? app(ChapterBulkPublishing::class)->publish($this->site->series, [$this->draft->id]) : $this->draft->publish();
+
+    $published = $this->draft->fresh()->published_at;
+    expect(freeFrom($this->draft))->toBe($published->copy()->addDays(7)->toIso8601String());
+    $this->actingAs($this->site->reader)->get(premiumReaderUrl($this->draft->fresh()))->assertForbidden();
+})->with(['on its own' => false, 'with others' => true]);
+
+test('publishing again after the series dropped early access leaves the chapter paid', function (?int $ownPrice) {
+    if ($ownPrice !== null) {
+        ChapterPrice::create(['chapter_id' => $this->draft->id, 'price' => $ownPrice, 'currency' => 'usd']);
+    }
+    $this->draft->publish();
+    $this->draft->unpublish();
+    SeriesDefault::query()->update(['early_access_days' => null]);
+    $this->travel(20)->days();
+    $this->draft->publish();
+
+    expect(freeFrom($this->draft))->toBeNull()
+        ->and(ChapterPrice::query()->find($this->draft->id)?->price)->toBe($ownPrice)
+        ->and(app(Paywall::class)->offer($this->draft->fresh())['price'])->toBe($ownPrice ?? 299);
+})->with(['at the series price' => null, 'at its own' => 499]);
+
+test('publishing again keeps a day staff chose, and their choice of none', function (string $date) {
+    $this->draft->publish();
+    ChapterPrice::query()->whereKey($this->draft->id)->update(['free_from' => $date.' 00:00:00']);
+    $this->draft->unpublish();
+    $this->travel(20)->days();
+    $this->draft->publish();
+
+    expect(ChapterPrice::query()->find($this->draft->id)->free_from->format('Y-m-d H:i:s'))->toBe($date.' 00:00:00');
+})->with(['a day' => '2026-06-01', 'none' => ChapterPrice::KEEP_PAID]);
+
+test('early access that would end at midnight stays apart from a day staff chose', function () {
+    $this->travelTo(now()->addMonth()->startOfDay());
+    $this->draft->publish();
+    $price = ChapterPrice::query()->find($this->draft->id);
+
+    expect($price->free_from->format('Y-m-d H:i:s'))->toBe(now()->addDays(7)->format('Y-m-d').' 00:00:01')
+        ->and($price->freeDateIsStaffs())->toBeFalse();
+});
+
+test('taking a chapter down clears the date its publication set, so a failure later cannot open it', function (?int $ownPrice) {
+    if ($ownPrice !== null) {
+        ChapterPrice::create(['chapter_id' => $this->draft->id, 'price' => $ownPrice, 'currency' => 'usd']);
+    }
+    $this->draft->publish();
+    expect(freeFrom($this->draft))->not->toBeNull();
+
+    $this->draft->unpublish();
+    expect(freeFrom($this->draft))->toBeNull()
+        ->and(ChapterPrice::query()->find($this->draft->id)?->price)->toBe($ownPrice);
+
+    // Published again without the hook having run, as when the write fails.
+    $this->travel(20)->days();
+    Chapter::query()->whereKey($this->draft->id)->update(['status' => Chapter::STATUS_PUBLISHED, 'published_at' => now()]);
+    expect(app(Paywall::class)->offer($this->draft->fresh())['price'])->toBe($ownPrice ?? 299);
+})->with(['at the series price' => null, 'at its own' => 499]);

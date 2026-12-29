@@ -39,7 +39,7 @@ class SalesPage extends Component
                 ->with('user:id,name,email')
                 ->orderByDesc('id')
                 ->limit(self::LIMIT)->get(),
-            'unlocks' => Entitlement::query()->active()->where('kind', Entitlement::KIND_CHAPTER)->count(),
+            'unlocks' => Entitlement::query()->active()->where('kind', Entitlement::KIND_CHAPTER)->whereNull('reason')->count(),
             'subscribers' => Subscription::query()->whereIn('status', self::LIVE_STATUSES)->count(),
         ]);
     }

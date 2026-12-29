@@ -13,7 +13,7 @@ use KomaEngine\PremiumChapters\Models\SeriesDefault;
  * combined. A chapter's own price wins over the series price, and 0 makes
  * it free; its own free date (set by staff, or fixed at publication by
  * {@see EarlyAccess}) wins over the series' early-access days, counted from
- * publication. A price in another currency than the site's
+ * publication, and so does staff's choice of no date at all. A price in another currency than the site's
  * still counts as a price, so the chapter stays paid, but it is not
  * `sellable`: Koma never charges in a currency staff did not choose.
  */
@@ -45,8 +45,8 @@ final class Pricing
             };
             $paid = $amount !== null && $amount > 0;
 
-            $freeFrom = $paid ? $price?->free_from : null;
-            if ($paid && $freeFrom === null && $series?->early_access_days !== null && $chapter->published_at !== null) {
+            $freeFrom = $paid ? $price?->freeDate() : null;
+            if ($paid && $price?->free_from === null && $series?->early_access_days !== null && $chapter->published_at !== null) {
                 $freeFrom = $chapter->published_at->copy()->addDays($series->early_access_days);
             }
 

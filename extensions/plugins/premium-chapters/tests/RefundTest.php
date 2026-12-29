@@ -140,3 +140,28 @@ test('an event that needs Stripe is left for Stripe to send again when it cannot
     'Stripe unreachable' => [fn () => null, 'Stripe could not be read; send the event again.'],
     'no secret key' => [fn () => StripeCredentials::forSite()->store(StripeCredentials::SECRET_KEY, ''), 'The Stripe secret key is not set.'],
 ]);
+
+test('refunding the first of two payments for a chapter leaves the second purchase', function () {
+    $second = paidSession($this->site->reader, $this->site->paid, ['id' => 'cs_fixture_second', 'payment_intent' => 'pi_fixture_second']);
+    routedStripe(['GET /v1/checkout/sessions' => sessionsByPayment($this->session, $second)]);
+    postStripeEvent($this, stripeEvent('checkout.session.completed', $this->session, 'evt_fixture_1'))->assertOk();
+    postStripeEvent($this, stripeEvent('checkout.session.completed', $second, 'evt_fixture_2'))->assertOk();
+
+    postStripeEvent($this, stripeEvent('charge.refunded', stripeCharge('pi_fixture_reader'), 'evt_fixture_3'))->assertOk();
+    $this->actingAs($this->site->reader)->get(premiumReaderUrl($this->site->paid))->assertOk();
+
+    postStripeEvent($this, stripeEvent('charge.refunded', stripeCharge('pi_fixture_second'), 'evt_fixture_4'))->assertOk();
+    app(Entitlements::class)->forget();
+    $this->actingAs($this->site->reader)->get(premiumReaderUrl($this->site->paid))->assertForbidden();
+    expect(Entitlement::query()->pluck('reason')->all())->toBe(['refunded', 'refunded']);
+});
+
+test('a refund locks every row version 1.0.0 recorded for one payment', function () {
+    app(Entitlements::class)->grantFromCheckout($this->session);
+    Entitlement::query()->sole()->replicate()->save();
+
+    postStripeEvent($this, stripeEvent('charge.refunded', stripeCharge('pi_fixture_reader')))->assertOk();
+
+    expect(Entitlement::query()->active()->count())->toBe(0);
+    $this->actingAs($this->site->reader)->get(premiumReaderUrl($this->site->paid))->assertForbidden();
+});

@@ -4,10 +4,16 @@ use App\Engine\Settings\Settings;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use KomaEngine\PremiumChapters\Http\CheckoutController;
+use KomaEngine\PremiumChapters\Models\ChapterPrice;
 use KomaEngine\PremiumChapters\Models\Entitlement;
 use KomaEngine\PremiumChapters\Models\Subscription;
 use KomaEngine\PremiumChapters\SiteTag;
+use KomaEngine\PremiumChapters\StripeConnection;
 use KomaEngine\PremiumChapters\StripeCredentials;
 use KomaEngine\PremiumChapters\Subscriptions;
 use Stripe\ApiRequestor;
@@ -282,4 +288,238 @@ test('a signed-out reader is told they can buy or subscribe after signing in', f
         ->assertSee('Sign in to buy this chapter for USD 1.99, or to subscribe for USD 9.99 a month and read every paid chapter.')
         ->assertDontSee('premium-chapters-offer', false)
         ->assertDontSee('name="chapter"', false);
+});
+
+/** A subscription whose renewal failed, as Stripe returns it with its latest invoice. */
+function unpaidSubscription(User $user, string $status = 'past_due', array $invoice = []): array
+{
+    return stripeSubscription($user, $status, ['latest_invoice' => array_replace([
+        'id' => 'in_fixture', 'object' => 'invoice', 'status' => 'open', 'hosted_invoice_url' => 'https://invoice.stripe.test/i/fixture',
+    ], $invoice)]);
+}
+
+test('a reader whose renewal failed pays for it instead of subscribing twice', function (string $status) {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader));
+    app(Subscriptions::class)->sync(stripeSubscription($reader, $status));
+
+    $this->actingAs($reader)->get(premiumReaderUrl($this->site->paid))
+        ->assertForbidden()
+        ->assertSeeText('Your subscription is waiting for a payment. Pay it to read every paid chapter, or buy this chapter for USD 1.99.')
+        ->assertSee('Pay for your subscription</button>', false)
+        ->assertDontSee('Subscribe for USD 9.99 a month');
+    $this->actingAs($reader)->get(route('plugin.premium-chapters.purchases'))
+        ->assertSee('Pay for your subscription</button>', false)
+        ->assertDontSee('Subscribe for USD 9.99 a month');
+
+    $stripe = routedStripe(['GET /v1/subscriptions/sub_fixture_'.$reader->id => unpaidSubscription($reader, $status)]);
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://invoice.stripe.test/i/fixture');
+
+    expect($stripe->sent())->toBe(['GET /v1/subscriptions/sub_fixture_'.$reader->id])
+        ->and($stripe->requests[0]['params'])->toBe(['expand' => ['latest_invoice']]);
+})->with(['past_due', 'unpaid', 'incomplete']);
+
+test('the unpaid subscription can be paid after the plan is off sale', function () {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due'));
+    app(Settings::class)->set('plugin.premium-chapters.plan', null);
+    ChapterPrice::query()->update(['currency' => 'eur']);
+
+    $this->actingAs($reader)->get(premiumReaderUrl($this->site->paid))
+        ->assertSeeText('Your subscription is waiting for a payment. Pay it to read this and every other paid chapter.')
+        ->assertSee('Pay for your subscription</button>', false);
+
+    routedStripe(['GET /v1/subscriptions/sub_fixture_'.$reader->id => unpaidSubscription($reader)]);
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://invoice.stripe.test/i/fixture');
+});
+
+test('a subscription with nothing to pay online never leads to a second one', function (Closure $answer, string $message) {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due'));
+    $stripe = routedStripe(['GET /v1/subscriptions/sub_fixture_'.$reader->id => $answer($reader)]);
+
+    $this->actingAs($reader)->post($this->subscribe)
+        ->assertRedirect(route('plugin.premium-chapters.purchases'))
+        ->assertSessionHas(CheckoutController::STATUS, $message);
+
+    expect($stripe->sent())->not->toContain('POST /v1/checkout/sessions');
+})->with([
+    'a draft invoice' => [fn (User $user) => unpaidSubscription($user, 'unpaid', ['status' => 'draft', 'hosted_invoice_url' => null]), 'Your subscription is waiting for a payment that cannot be made here. Contact this site before you subscribe again.'],
+    'no invoice' => [fn (User $user) => stripeSubscription($user, 'paused', ['latest_invoice' => null]), 'Your subscription is waiting for a payment that cannot be made here. Contact this site before you subscribe again.'],
+    'Stripe is down' => [fn (User $user) => [500, ['error' => ['type' => 'api_error', 'message' => 'Down.']]], 'Your subscription is waiting for a payment, and Stripe could not be reached. Try again in a moment.'],
+    'paid meanwhile' => [fn (User $user) => stripeSubscription($user), 'Your subscription is active. Every paid chapter is unlocked.'],
+]);
+
+test('a subscription that ended unnoticed, or was made with other keys, lets the reader subscribe', function (?string $status) {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due'));
+    $new = ['POST /v1/checkout/sessions' => ['id' => 'cs_fixture_sub', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/new']];
+    routedStripe($new + ($status === null ? [] : ['GET /v1/subscriptions/sub_fixture_'.$reader->id => stripeSubscription($reader, $status)]));
+
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/new');
+
+    expect(Subscription::query()->sole()->status)->toBe($status ?? 'past_due');
+})->with(['canceled' => 'canceled', 'other keys' => null]);
+
+test('a reader whose Stripe customer is gone subscribes as a new one', function () {
+    Subscription::create(['user_id' => $this->site->reader->id, 'stripe_customer_id' => 'cus_fixture_gone', 'stripe_subscription_id' => 'sub_fixture_old', 'status' => 'canceled']);
+    $stripe = routedStripe(['POST /v1/checkout/sessions' => fn (array $params): array => isset($params['customer'])
+        ? [400, ['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'param' => 'customer', 'message' => 'No such customer.']]]
+        : ['id' => 'cs_fixture_new', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/new']]);
+
+    $this->actingAs($this->site->reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/new');
+
+    expect($stripe->sent())->toHaveCount(2)
+        ->and(array_diff_key($stripe->requests[0]['params'], ['customer' => 1]))->toBe($stripe->requests[1]['params']);
+});
+
+test('a plan the Stripe account does not have is not on sale, and staff are told why', function () {
+    Exceptions::fake();
+    Subscription::create(['user_id' => $this->site->reader->id, 'stripe_customer_id' => 'cus_fixture_old', 'stripe_subscription_id' => 'sub_fixture_old', 'status' => 'canceled']);
+    $stripe = routedStripe(['POST /v1/checkout/sessions' => [400, ['error' => ['type' => 'invalid_request_error', 'code' => 'resource_missing', 'param' => 'line_items[0][price]', 'message' => 'No such price.']]]]);
+
+    $this->actingAs($this->site->reader)->post($this->subscribe)->assertSessionHas(CheckoutController::STATUS, 'Subscriptions are not on sale right now.');
+
+    expect($stripe->sent())->toHaveCount(2);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => str_contains($e->getMessage(), 'Save the plan again under Premium Chapters → Settings.'));
+});
+
+test('the period end is stored in the site\'s own time', function (string $zone, string $date) {
+    config(['app.timezone' => $zone]);
+    $before = date_default_timezone_get();
+    date_default_timezone_set($zone);
+
+    try {
+        // 31 January 2027, 18:30 UTC.
+        app(Subscriptions::class)->sync(stripeSubscription($this->site->reader, 'active', ['items' => ['object' => 'list', 'data' => [['id' => 'si_fixture', 'object' => 'subscription_item', 'current_period_end' => 1801420200]]]]));
+
+        $row = Subscription::query()->sole();
+        expect($row->current_period_end->getTimestamp())->toBe(1801420200);
+        $this->actingAs($this->site->reader)->get(route('plugin.premium-chapters.purchases'))->assertSee("The current period ends {$date}.");
+    } finally {
+        date_default_timezone_set($before);
+    }
+})->with([['Asia/Tokyo', '1 Feb 2027'], ['America/New_York', '31 Jan 2027'], ['UTC', '31 Jan 2027']]);
+
+/** Start a subscription Checkout that Stripe then reports as `$session`. */
+function startedCheckout(Tests\TestCase $test, array $session, array $routes = [], array $from = []): RoutedStripeHttp
+{
+    routedStripe(['POST /v1/checkout/sessions' => ['id' => 'cs_fixture_first', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/first']]);
+    $test->actingAs($test->site->reader)->post($test->subscribe, $from)->assertRedirect('https://checkout.stripe.test/first');
+
+    return routedStripe($routes + [
+        'GET /v1/checkout/sessions/cs_fixture_first' => ['id' => 'cs_fixture_first', 'object' => 'checkout.session', ...$session],
+        'POST /v1/checkout/sessions' => ['id' => 'cs_fixture_next', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/next'],
+    ]);
+}
+
+test('Subscribe again goes on with the Checkout still open', function () {
+    $stripe = startedCheckout($this, ['status' => 'open', 'url' => 'https://checkout.stripe.test/first']);
+
+    $this->actingAs($this->site->reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/first');
+
+    expect($stripe->sent())->toBe(['GET /v1/checkout/sessions/cs_fixture_first']);
+});
+
+test('an open Checkout for another plan or chapter is closed before the next one', function (bool $newPlan) {
+    $stripe = startedCheckout($this, ['status' => 'open', 'url' => 'https://checkout.stripe.test/first'], [
+        'POST /v1/checkout/sessions/cs_fixture_first/expire' => ['id' => 'cs_fixture_first', 'object' => 'checkout.session', 'status' => 'expired'],
+    ]);
+    if ($newPlan) {
+        app(Settings::class)->set('plugin.premium-chapters.plan', ['price' => 'price_fixture_new'] + app(Settings::class)->get('plugin.premium-chapters.plan'));
+    }
+
+    $this->actingAs($this->site->reader)->post($this->subscribe, $newPlan ? [] : ['chapter' => (string) $this->site->paid->id])->assertRedirect('https://checkout.stripe.test/next');
+
+    expect($stripe->sent())->toBe(['GET /v1/checkout/sessions/cs_fixture_first', 'POST /v1/checkout/sessions/cs_fixture_first/expire', 'POST /v1/checkout/sessions']);
+})->with(['another plan' => true, 'another chapter' => false]);
+
+test('a Checkout paid before the site heard of it is recorded, not paid again', function () {
+    $reader = $this->site->reader;
+    $stripe = startedCheckout($this, ['status' => 'complete', 'subscription' => 'sub_fixture_'.$reader->id], ['GET /v1/subscriptions/sub_fixture_'.$reader->id => stripeSubscription($reader)]);
+
+    $this->actingAs($reader)->post($this->subscribe)->assertSessionHas(CheckoutController::STATUS, 'Your subscription is active. Every paid chapter is unlocked.');
+
+    expect($stripe->sent())->not->toContain('POST /v1/checkout/sessions')->and(readsPaidChapter($this, $reader))->toBeTrue();
+});
+
+test('no second Checkout starts while Stripe cannot say what became of the first', function () {
+    $stripe = startedCheckout($this, [], ['GET /v1/checkout/sessions/cs_fixture_first' => [500, ['error' => ['type' => 'api_error', 'message' => 'Down.']]]]);
+
+    $this->actingAs($this->site->reader)->post($this->subscribe)->assertSessionHas(CheckoutController::STATUS, 'Checkout could not start. Try again in a moment.');
+
+    expect($stripe->sent())->not->toContain('POST /v1/checkout/sessions');
+});
+
+test('a Checkout that expired, or was made with other keys, does not hold up a new one', function (?string $status) {
+    startedCheckout($this, ['status' => $status], $status === null ? ['GET /v1/checkout/sessions/cs_fixture_first' => [404, ['error' => ['type' => 'invalid_request_error', 'message' => 'No such session.']]]] : []);
+
+    $this->actingAs($this->site->reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/next');
+})->with(['expired' => 'expired', 'other keys' => null]);
+
+test('every unpaid subscription is looked at before a new one starts', function (?string $newer) {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due'));
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due', ['id' => 'sub_fixture_newer']));
+    $stripe = routedStripe(['GET /v1/subscriptions/sub_fixture_'.$reader->id => unpaidSubscription($reader)]
+        + ($newer === null ? [] : ['GET /v1/subscriptions/sub_fixture_newer' => stripeSubscription($reader, $newer, ['id' => 'sub_fixture_newer'])]));
+
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://invoice.stripe.test/i/fixture');
+
+    expect($stripe->sent())->toBe(['GET /v1/subscriptions/sub_fixture_newer', 'GET /v1/subscriptions/sub_fixture_'.$reader->id]);
+})->with(['the newer one ended' => 'canceled', 'the newer one is of other keys' => null]);
+
+test('a reader is not asked to pay a subscription the Stripe account does not have', function () {
+    $reader = $this->site->reader;
+    app(Subscriptions::class)->sync(stripeSubscription($reader, 'past_due'));
+    $page = function () use ($reader) {
+        app()->forgetScopedInstances();
+
+        return $this->actingAs($reader)->get(route('plugin.premium-chapters.purchases'));
+    };
+    $page()->assertSee('Pay for your subscription</button>', false);
+
+    routedStripe(['POST /v1/checkout/sessions' => ['id' => 'cs_fixture_sub', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/new']]);
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/new');
+    $page()->assertDontSee('Pay for your subscription')->assertSee('Subscribe for USD 9.99 a month');
+
+    // The right keys come back, and with them the debt.
+    routedStripe(['GET /v1/subscriptions/sub_fixture_'.$reader->id => unpaidSubscription($reader)]);
+    Subscriptions::fetch(StripeConnection::client(PREMIUM_TEST_SECRET_KEY), 'sub_fixture_'.$reader->id);
+    $page()->assertSee('Pay for your subscription</button>', false);
+});
+
+test('a subscription paid by an account deleted meanwhile is kept, and staff are told to cancel it', function () {
+    Log::spy();
+    $reader = $this->site->reader;
+    $paid = stripeSubscription($reader);
+    $reader->delete();
+
+    sendSubscriptionEvent($this, 'customer.subscription.created', $paid, $paid);
+
+    expect(Subscription::query()->sole()->only(['user_id', 'status']))->toBe(['user_id' => null, 'status' => 'active'])
+        ->and(Entitlement::count())->toBe(0);
+    Log::shouldHaveReceived('warning')->once()->with("Premium Chapters: Recorded subscription {$paid['id']} for user #{$reader->id} (active). That account no longer exists: cancel the subscription in Stripe.");
+});
+
+test('two clicks at once never open two Checkouts', function () {
+    $reader = $this->site->reader;
+    // The second click arrives while Stripe is still answering the first.
+    $inside = null;
+    routedStripe(['POST /v1/checkout/sessions' => function () use ($reader, &$inside): array {
+        $inside = Cache::lock('premium-chapters:subscribe:'.$reader->id, 1)->get();
+
+        return ['id' => 'cs_fixture_sub', 'object' => 'checkout.session', 'url' => 'https://checkout.stripe.test/new'];
+    }]);
+
+    $this->actingAs($reader)->post($this->subscribe)->assertRedirect('https://checkout.stripe.test/new');
+    expect($inside)->toBeFalse();
+
+    // Released afterwards; while another request holds it, nobody asks Stripe.
+    $lock = Cache::lock('premium-chapters:subscribe:'.$reader->id, 60);
+    expect($lock->get())->toBeTrue();
+    $stripe = routedStripe();
+    Sleep::fake(syncWithCarbon: true);
+    $this->actingAs($reader)->post($this->subscribe)->assertSessionHas(CheckoutController::STATUS, 'Checkout could not start. Try again in a moment.');
+    expect($stripe->requests)->toBe([]);
 });

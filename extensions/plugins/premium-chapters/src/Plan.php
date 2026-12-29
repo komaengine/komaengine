@@ -59,7 +59,17 @@ final class Plan
     {
         $previous = self::current();
         if ($previous !== null && [$previous['name'], $previous['amount'], $previous['currency'], $previous['interval']] === [$name, $amount, $currency, $interval]) {
-            return ['ok' => true, 'message' => 'The plan is unchanged.'];
+            try {
+                if (! $this->isMissingFrom($stripe)) {
+                    return ['ok' => true, 'message' => 'The plan is unchanged.'];
+                }
+            } catch (ApiErrorException $e) {
+                StripeConnection::report('read the plan', $e);
+
+                return ['ok' => false, 'message' => 'Stripe could not be read, so nothing changed. Check the secret key with Test connection, then try again.'];
+            }
+
+            $previous = null;
         }
 
         $metadata = SiteTag::metadata();
@@ -120,7 +130,35 @@ final class Plan
             : 'Subscriptions are no longer on sale here, but the plan could not be archived in Stripe; archive it in the Stripe Dashboard.'];
     }
 
-    /** Archive a Price and its Product; false when Stripe refused or cannot be reached. */
+    /**
+     * Whether the plan on sale cannot be sold with this Stripe account: its
+     * Price belongs to another account, as test-mode ones do once the site
+     * uses live keys, or it or its Product was archived in the Stripe
+     * Dashboard.
+     *
+     * @throws ApiErrorException when Stripe cannot be read
+     */
+    public function isMissingFrom(StripeClient $stripe): bool
+    {
+        $plan = self::current();
+        if ($plan === null) {
+            return false;
+        }
+
+        try {
+            $price = $stripe->prices->retrieve($plan['price'], ['expand' => ['product']])->toArray();
+
+            return ($price['active'] ?? false) !== true || ($price['product']['active'] ?? true) !== true;
+        } catch (ApiErrorException $e) {
+            return StripeConnection::isMissing($e) ? true : throw $e;
+        }
+    }
+
+    /**
+     * Archive a Price and its Product; false when Stripe refused or cannot be
+     * reached. One this account does not have cannot be bought here either,
+     * so it needs no archiving.
+     */
     private function archive(?StripeClient $stripe, ?string $price, string $product): bool
     {
         if ($stripe === null) {
@@ -133,6 +171,9 @@ final class Plan
             }
             $stripe->products->update($product, ['active' => false]);
         } catch (ApiErrorException $e) {
+            if (StripeConnection::isMissing($e)) {
+                return true;
+            }
             StripeConnection::report('archive a plan', $e);
 
             return false;

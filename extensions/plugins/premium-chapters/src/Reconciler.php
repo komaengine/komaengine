@@ -4,6 +4,7 @@ namespace KomaEngine\PremiumChapters;
 
 use Closure;
 use KomaEngine\PremiumChapters\Models\Subscription;
+use Stripe\Exception\ApiErrorException;
 use Stripe\StripeClient;
 
 /**
@@ -25,11 +26,16 @@ final class Reconciler
 
     /**
      * Each change is passed to `$report` as it is made, so a run that stops
-     * at a Stripe error still reports what it saved.
+     * at a Stripe error still reports what it saved. A subscription this
+     * Stripe account does not have, such as one made with test keys before
+     * the site went live, says nothing about the others: it is left as it is
+     * and returned. It is not locked, because wrong keys entered for a moment
+     * would otherwise lock every subscriber.
      *
      * @param  Closure(string): void  $report
+     * @return list<string> the subscriptions skipped
      */
-    public function run(StripeClient $stripe, int $days, Closure $report): void
+    public function run(StripeClient $stripe, int $days, Closure $report): array
     {
         $since = ['gte' => now()->subDays($days)->getTimestamp()];
 
@@ -65,7 +71,7 @@ final class Reconciler
 
             $entitlement = $this->entitlements->grantFromCheckout($session);
             if ($entitlement?->wasRecentlyCreated) {
-                $report('Unlocked '.Entitlements::describe($entitlement).' from Checkout '.$entitlement->stripe_object_id.'.');
+                $report(Entitlements::describeGrant($entitlement));
             }
         }
 
@@ -77,11 +83,25 @@ final class Reconciler
                 $subscriptionIds[$id] = true;
             });
 
+        $unknown = [];
         foreach (array_keys($subscriptionIds) as $id) {
-            foreach ($this->subscriptions->sync(Subscriptions::fetch($stripe, (string) $id)) as $change) {
+            try {
+                $subscription = Subscriptions::fetch($stripe, (string) $id);
+            } catch (ApiErrorException $e) {
+                if (! StripeConnection::isMissing($e)) {
+                    throw $e;
+                }
+                $unknown[] = (string) $id;
+
+                continue;
+            }
+
+            foreach ($this->subscriptions->sync($subscription) as $change) {
                 $report($change);
             }
         }
+
+        return $unknown;
     }
 
     /**

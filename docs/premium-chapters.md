@@ -20,7 +20,8 @@ install it only if you want it.
 4. [Refunds, disputes, and reconcile](#refunds-disputes-and-reconcile)
 5. [Backups and the application key](#backups-and-the-application-key)
 6. [Try it in Stripe test mode](#try-it-in-stripe-test-mode) before taking
-   real payments
+   real payments, then [go live](#going-live)
+7. [Versions](#versions)
 
 ## What readers see
 
@@ -111,7 +112,7 @@ the same names, so nothing else changes.
 
 Everything below is under **Premium Chapters → Settings**. Do it first in
 Stripe's test mode ([walkthrough](#try-it-in-stripe-test-mode)), then again
-with live keys.
+with live keys ([going live](#going-live)).
 
 ### Currency
 
@@ -220,6 +221,12 @@ creates a new Product and Price and archives the old ones: new subscribers get
 the new price, current ones keep theirs. **Stop selling subscriptions**
 archives the plan; current subscriptions carry on until they end.
 
+The plan belongs to the Stripe account and mode it was saved with. When the
+keys change to another account, or from test to live, Settings says that
+readers cannot subscribe until you click **Save plan** again. For keys set as
+environment variables, click **Test connection** after changing them to have
+the plan checked.
+
 ### What goes to Stripe
 
 With Premium Chapters enabled and your keys entered, the site talks to Stripe's
@@ -245,8 +252,17 @@ Under **Premium Chapters → Pricing**, type part of a series' title under
 Prices are in the site currency (set it first) and must be above zero. A
 chapter is paid while it has a price and its free date has not passed. Staff
 who can edit series always read every chapter. When a paid chapter is
-published in a series with early-access days, it gets its own free date at
-that moment; changing the series' days later does not move dates already set.
+published in a series with early-access days, now or by its schedule, it gets
+its own free date at that moment; changing the series' days later does not move
+dates already set.
+Take a chapter down and that date is cleared; publish it again, and early access
+starts again from the new publication. A date you chose yourself stays.
+
+**Free from** always shows the day a chapter opens. Empty it on a published
+chapter and the chapter stays paid, whatever the series' early access says, also
+after you take it down and publish it again; the line under its title says
+"stays paid". To give it early access again, take the chapter down, save any
+date, empty it and save again, then publish.
 
 ## Refunds, disputes, and reconcile
 
@@ -256,12 +272,26 @@ webhook and, as a safety net, the hourly reconcile.
 - **A full refund** of a chapter (in the Stripe Dashboard, under **Payments**)
   locks it again for that reader; My purchases shows "Refunded or revoked" and
   Sales "Revoked: refunded". A partial refund changes nothing. If the reader
-  bought the chapter twice, refunding one payment leaves the other unlock.
+  bought the chapter twice, Sales lists both payments, and refunding either
+  one leaves the chapter unlocked by the other.
+- **A payment for a chapter you deleted meanwhile** (the reader was still on
+  Stripe's page) unlocks nothing. Sales shows "Unlocked nothing: refund it in
+  Stripe", and My purchases tells the reader to contact you.
+- **A subscription paid from an account you deleted meanwhile** unlocks
+  nothing, but Stripe goes on charging for it. Sales lists it as "Deleted
+  account"; cancel it in the Stripe Dashboard.
 - **A dispute** locks the chapter for the reader at once ("Revoked:
   disputed"). Answer it in the Stripe Dashboard as usual; winning it does not
   unlock the chapter again yet.
 - **Subscriptions:** Stripe decides. When a renewal fails, the chapters lock
-  until it is paid; **Cancel at period end** keeps them open until the period
+  until it is paid. The locked page and My purchases then offer **Pay for your
+  subscription**, which opens Stripe's page for the unpaid invoice, in place
+  of **Subscribe**: a second subscription would charge the reader twice.
+  When Stripe has no invoice open to pay, the reader is told to contact you:
+  cancel that subscription in the Stripe Dashboard, and they can subscribe
+  again. Stripe can also email the reader a link to change their card; turn on
+  "Send emails when card payments fail" in your Stripe billing settings.
+  **Cancel at period end** keeps them open until the period
   ends, **Cancel immediately** locks them at once. Refunding an invoice does
   not change access by itself; cancel the subscription too if access should
   end. Readers cannot cancel on the site yet; My purchases tells them to
@@ -280,7 +310,9 @@ php artisan premium-chapters:reconcile --days=30 # up to 90
 It fixes purchases and subscriptions that never unlocked, and refunds,
 disputes, cancellations, and renewals that never locked or unlocked, prints
 each change, and ends with "No changes." or the number of changes. Running it
-twice changes nothing more, and it touches only this site's sales. Without a
+twice changes nothing more, and it touches only this site's sales. A
+subscription the Stripe account does not have, such as one made with test keys
+before the site went live, is named as skipped and left as it is. Without a
 secret key it does nothing. On Docker Compose:
 
 ```bash
@@ -350,9 +382,80 @@ Then, with test keys:
 5. As another reader, **Subscribe**; every paid chapter opens. Cancel the
    subscription immediately in the Dashboard; they lock again.
 
+## Going live
+
+1. While the test keys are still in place, refund the test purchases and cancel
+   the test subscriptions in the Stripe Dashboard, and let the site lock them
+   again. What you leave stays unlocked for those readers: with live keys the
+   site can no longer ask Stripe about it.
+2. Under **Settings**, save the live publishable key and secret key.
+3. In the Dashboard's live mode, add the webhook endpoint again and save its
+   own signing secret; the test one does not work for live events.
+4. Click **Save plan** if you sell subscriptions. The plan you tested exists
+   only in test mode.
+5. Click **Test connection**. It should say "Connected to Stripe in live
+   mode."
+
 ## What it does not do yet
 
 - Readers cannot cancel or change a subscription on the site.
 - A dispute you later win does not unlock the chapter again.
 - Stripe's Managed Payments (Stripe as the seller) is not used; you are the
   seller.
+
+## Versions
+
+Update from **Plugins**, or with
+`php artisan koma:extension:update plugin premium-chapters`. The version you run
+is on the Plugins screen.
+
+### 1.0.1
+
+Fixes only; there is no database update to run. After updating, do these
+things once:
+
+- Run `php artisan premium-chapters:reconcile --days=90` before you refund
+  anything. Version 1.0.0 kept only one payment when a reader paid twice for a
+  chapter, and none for a chapter deleted meanwhile; this records the missing
+  ones. Stripe is read 90 days back at most.
+- Open **Pricing** for series with early access. If you emptied a **Free from**
+  date before, or take down a chapter that was scheduled for midnight or whose
+  price you saved on **Pricing**, check the date shown there: this version cannot
+  tell the dates 1.0.0 set at midnight from ones you chose, and keeps them.
+
+- If you sell subscriptions, look on **Sales** for a reader listed with two active
+  ones; version 1.0.0 could let that happen. Cancel one in the Stripe Dashboard
+  and refund what it charged. Sales lists the latest 50; for more, look in
+  Stripe.
+
+What changed:
+
+- A reader whose renewal failed was offered **Subscribe** again and could end up
+  with two subscriptions. They now pay for the one they have. Clicking
+  **Subscribe** in two tabs, or again before the site heard of the payment, no
+  longer starts a second one either.
+- After changing test keys to live ones, the plan kept its test price, so nobody
+  could subscribe, and neither could a reader who had subscribed in test mode.
+  Settings now says when the plan must be saved again, and saving it creates it
+  in the account in use. It also notices a plan whose Product was archived in
+  Stripe.
+- One subscription the Stripe account does not have stopped the whole reconcile
+  run. It is now skipped and named.
+- After paying twice for a chapter, refunding the first payment locked it.
+- Emptying **Free from** did not keep a chapter paid when its series had early
+  access, and a chapter taken down and published again could open at once
+  instead of starting early access again. **Pricing** now shows the day a chapter
+  opens, and emptying it keeps the chapter paid.
+- A payment for a chapter, or by an account, deleted meanwhile left no trace.
+  Sales now shows it, so you can refund or cancel it.
+- On MySQL and MariaDB, the return page and the webhook arriving together could
+  record one payment twice, so that a refund did not lock the chapter, or show
+  the reader an error after subscribing.
+- A Stripe key with a space inside it, or a **Free from** after 2037, showed an
+  error page instead of a message.
+- The day a subscription period ends could show one day off on a site whose
+  timezone is not UTC.
+
+### 1.0.0
+
+The first version in the plugin directory.

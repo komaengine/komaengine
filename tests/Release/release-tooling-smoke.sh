@@ -125,8 +125,10 @@ for run in 1 2; do
     "$RELEASE/package-extension.sh" --source-ref "$SOURCE_REF" --path extensions/plugins/premium-chapters \
         --output "$TMP/packages-$run" | tee -a "$TMP/packages-$run.log"
 done
-PREMIUM="$TMP/packages-1/premium-chapters-1.0.0.zip"
-same "$PREMIUM" "$TMP/packages-2/premium-chapters-1.0.0.zip" 'Premium Chapters packages'
+PREMIUM_VERSION="$(git -C "$ROOT" show "$SOURCE_REF:extensions/plugins/premium-chapters/plugin.json" \
+    | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+PREMIUM="$TMP/packages-1/premium-chapters-$PREMIUM_VERSION.zip"
+same "$PREMIUM" "$TMP/packages-2/premium-chapters-$PREMIUM_VERSION.zip" 'Premium Chapters packages'
 unzip -Z1 "$PREMIUM" > "$TMP/premium-entries"
 ! grep -q '^premium-chapters/tests/' "$TMP/premium-entries" || die 'the Premium Chapters package ships its tests'
 for want in plugin.json premium-chapters.php LICENSE README.md composer.lock vendor/autoload.php \
@@ -137,12 +139,12 @@ ok "Premium Chapters package: $(grep -c . "$TMP/premium-entries") entries, $(wc 
 
 step 'Write the directory index twice'
 GENERATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-cat > "$TMP/directory.json" <<'JSON'
+cat > "$TMP/directory.json" <<JSON
 {
     "packages": [
         {"type": "theme", "slug": "aozora", "version": "1.0.0", "homepage": "https://komaengine.com/themes/"},
         {"type": "plugin", "slug": "margin-note", "version": "1.0.0", "homepage": "https://komaengine.com/features/"},
-        {"type": "plugin", "slug": "premium-chapters", "version": "1.0.0", "homepage": "https://komaengine.com/features/"}
+        {"type": "plugin", "slug": "premium-chapters", "version": "$PREMIUM_VERSION", "homepage": "https://komaengine.com/features/"}
     ]
 }
 JSON
@@ -160,7 +162,7 @@ expect_json "$TMP/index-1.json" "list(d['packages'][0])" \
 expect_json "$TMP/index-1.json" "d['packages'][0]['requires']" "{'koma': '0.1.0', 'php': '8.2.0'}"
 expect_json "$TMP/index-1.json" "d['generated_at'] == '$GENERATED'" True
 expect_json "$TMP/index-1.json" "[(p['name'], p['version'], p['requires']) for p in d['packages'] if p['slug'] == 'premium-chapters']" \
-    "[('Premium Chapters', '1.0.0', {'koma': '1.3.0', 'php': '8.3.0'})]"
+    "[('Premium Chapters', '$PREMIUM_VERSION', {'koma': '1.3.0', 'php': '8.3.0'})]"
 
 printf '{"packages": [{"type": "plugin", "slug": "margin-note", "version": "2.0.0", "homepage": "https://komaengine.com/"}]}\n' > "$TMP/missing.json"
 refuses 'a listed package that was not built' "$RELEASE/write-directory-index.sh" --source "$TMP/missing.json" \
@@ -175,7 +177,7 @@ refuses 'a plugin listed as a theme' "$RELEASE/write-directory-index.sh" --sourc
 "$RELEASE/write-directory-index.sh" --source "$ROOT/website/data/directory.json" --packages "$TMP/packages-1" \
     --serial 1 --generated-at "$GENERATED" --output "$TMP/site-index.json"
 expect_json "$TMP/site-index.json" "[(p['type'], p['slug'], p['version'], p['homepage']) for p in d['packages']]" \
-    "[('plugin', 'premium-chapters', '1.0.0', 'https://github.com/komaengine/komaengine/blob/main/docs/premium-chapters.md')]"
+    "[('plugin', 'premium-chapters', '$PREMIUM_VERSION', 'https://github.com/komaengine/komaengine/blob/main/docs/premium-chapters.md')]"
 
 step 'Write the update manifest twice'
 mkdir -p "$TMP/core/komaengine"
@@ -224,16 +226,16 @@ ok "throwaway key $KEY_ID"
 "$RELEASE/koma-sign.sh" verify "$PUBLIC" "$TMP/index-1.json"
 
 step 'Verify with SignedDocument and unpack with SafeZipExtractor in the PHP test container'
-python3 -I - "$TMP" "$KEY_ID" "$PUBLIC" > "$ROOT/$PAYLOAD" <<'PY'
+python3 -I - "$TMP" "$KEY_ID" "$PUBLIC" "$(basename "$PREMIUM")" > "$ROOT/$PAYLOAD" <<'PY'
 import base64, json, sys
-tmp, key_id, public = sys.argv[1:4]
+tmp, key_id, public, premium = sys.argv[1:5]
 read = lambda name: base64.b64encode(open(f'{tmp}/{name}', 'rb').read()).decode()
 payload = {
     'key_id': key_id,
     'public_key': public,
     'update': {'body': read('update-1.json'), 'sig': read('update-1.json.sig')},
     'index': {'body': read('index-1.json'), 'sig': read('index-1.json.sig')},
-    'packages': {name: read(f'packages-1/{name}') for name in ['margin-note-1.0.0.zip', 'aozora-1.0.0.zip', 'premium-chapters-1.0.0.zip']},
+    'packages': {name: read(f'packages-1/{name}') for name in ['margin-note-1.0.0.zip', 'aozora-1.0.0.zip', premium]},
 }
 print(json.dumps(payload))
 PY

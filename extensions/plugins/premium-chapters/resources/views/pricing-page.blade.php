@@ -46,7 +46,7 @@
                 <h2 class="font-display text-base font-extrabold">{{ $selected->title }}</h2>
                 <p class="mt-1 mb-3 text-[12px] text-muted">
                     <strong>Price</strong> is the series price, free, or the chapter's own price.
-                    <strong>Free from</strong> is the day the chapter opens to every reader; early access fills it in when a paid chapter is published. Leave it empty to keep the chapter paid.
+                    <strong>Free from</strong> is the day the chapter opens to every reader; early access fills it in when a paid chapter is published. Empty it to keep a published chapter paid.
                 </p>
 
                 @forelse ($list as $chapter)

@@ -31,7 +31,7 @@ test('its manifest meets the directory\'s rules and names this release', functio
     $manifest = json_decode(File::get($root.'/plugin.json'), true, flags: JSON_THROW_ON_ERROR);
 
     expect($manifest['slug'])->toBe(basename($root))
-        ->and($manifest['version'])->toBe('1.0.0')
+        ->and($manifest['version'])->toBe('1.0.1')
         ->and($manifest['requires'])->toBe(['koma' => '1.3.0', 'php' => '8.3.0'])
         ->and($manifest['name'])->toBeString()->not->toBe('')
         ->and($manifest['description'])->toBeString()

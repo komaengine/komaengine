@@ -6,6 +6,7 @@ use RuntimeException;
 use Stripe\Exception\ApiConnectionException;
 use Stripe\Exception\ApiErrorException;
 use Stripe\Exception\AuthenticationException;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\Exception\PermissionException;
 use Stripe\HttpClient\CurlClient;
 use Stripe\Stripe;
@@ -32,6 +33,18 @@ final class StripeConnection
             'api_key' => $secretKey,
             'app_info' => ['name' => 'KomaEngine Premium Chapters', 'url' => 'https://komaengine.com'],
         ]);
+    }
+
+    /**
+     * Whether Stripe refused because it has no such object, as when the site
+     * changed from test keys to live ones or to another account. Reading a
+     * missing object answers 404; naming one in a request answers 400 with
+     * the code `resource_missing`.
+     */
+    public static function isMissing(ApiErrorException $e): bool
+    {
+        return $e instanceof InvalidRequestException
+            && ($e->getHttpStatus() === 404 || $e->getStripeCode() === 'resource_missing');
     }
 
     /** Report a Stripe failure by its kind only: Stripe's message can quote part of a key. */

@@ -46,12 +46,19 @@ class ReconcileCommand extends Command
         };
 
         try {
-            $reconciler->run(StripeConnection::client($secretKey), $days, $report);
+            $unknown = $reconciler->run(StripeConnection::client($secretKey), $days, $report);
         } catch (ApiErrorException $e) {
             StripeConnection::report('reconcile', $e);
             $this->error('Stripe could not be read ('.class_basename($e).'). '.($changes > 0 ? 'The changes above were saved. ' : '').'Run it again later.');
 
             return self::FAILURE;
+        }
+
+        if ($unknown !== []) {
+            $skipped = 'Skipped '.count($unknown).' '.(count($unknown) === 1 ? 'subscription' : 'subscriptions')
+                .' this Stripe account does not have, made with other keys such as test keys: '.implode(', ', $unknown).'.';
+            $this->warn($skipped);
+            Log::info('Premium Chapters reconcile: '.$skipped);
         }
 
         $this->info($changes === 0 ? 'No changes.' : $changes.' '.($changes === 1 ? 'change' : 'changes').'.');

@@ -72,6 +72,7 @@ class PremiumChaptersPlugin implements Plugin
 
         // Series early access fixes each chapter's free date when it is published.
         Hook::addAction('chapter.published', fn (Chapter $chapter) => EarlyAccess::fix($chapter));
+        Hook::addAction('chapter.saved', fn (Chapter $chapter) => EarlyAccess::clear($chapter));
 
         Hook::addFilter('chapter.access', fn (
             ChapterAccessDecision $decision,
@@ -93,6 +94,7 @@ class PremiumChaptersPlugin implements Plugin
                 'buyUrl' => route('plugin.premium-chapters.buy', [$chapter->series, $chapter->displayNumber()]),
                 'purchasesUrl' => route('plugin.premium-chapters.purchases'),
                 'plan' => ($plan = Plan::onSale()) !== null ? Plan::label($plan) : null,
+                'owes' => $viewer !== null && app(Paywall::class)->owesSubscription($viewer),
                 'subscribeUrl' => route('plugin.premium-chapters.subscribe'),
                 'chapterId' => $chapter->getKey(),
                 'status' => session(CheckoutController::STATUS),

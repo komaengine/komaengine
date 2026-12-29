@@ -6,6 +6,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use KomaEngine\PremiumChapters\Entitlements;
 use KomaEngine\PremiumChapters\MissingSecretKey;
 use KomaEngine\PremiumChapters\Models\WebhookEvent;
 use KomaEngine\PremiumChapters\StripeConnection;
@@ -71,9 +72,14 @@ final class WebhookController
                 }
 
                 $record->forceFill(['processed_at' => now()])->save();
-            });
-        } catch (UniqueConstraintViolationException) {
-            // Delivered twice at once; the other delivery handled it.
+            }, Entitlements::ATTEMPTS);
+        } catch (UniqueConstraintViolationException $e) {
+            // Delivered twice at once; the other delivery handled it. Anything
+            // else unique fails the request, so Stripe sends the event again.
+            if (! WebhookEvent::query()->where('stripe_event_id', $id)->exists()) {
+                throw $e;
+            }
+
             return response()->json(['received' => true, 'duplicate' => true]);
         }
 

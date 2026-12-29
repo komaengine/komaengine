@@ -3,6 +3,7 @@
 namespace KomaEngine\PremiumChapters;
 
 use Closure;
+use Illuminate\Support\Facades\Log;
 use KomaEngine\PremiumChapters\Models\Subscription;
 use Stripe\Event;
 use Stripe\StripeClient;
@@ -70,8 +71,11 @@ final class StripeEvents
 
         return function () use ($session): array {
             $entitlement = $this->entitlements->grantFromCheckout($session);
+            if ($entitlement?->isUndelivered() && $entitlement->wasRecentlyCreated) {
+                Log::warning('Premium Chapters: '.Entitlements::describeGrant($entitlement));
+            }
 
-            return $entitlement?->wasRecentlyCreated ? ['Unlocked '.Entitlements::describe($entitlement).' from Checkout '.$entitlement->stripe_object_id.'.'] : [];
+            return $entitlement?->wasRecentlyCreated ? [Entitlements::describeGrant($entitlement)] : [];
         };
     }
 

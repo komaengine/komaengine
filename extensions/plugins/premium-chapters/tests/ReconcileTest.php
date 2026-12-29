@@ -207,3 +207,44 @@ test('reconcile runs every hour from the scheduler while the module is enabled',
     expect(Artisan::all())->not->toHaveKey('premium-chapters:reconcile')
         ->and(collect(app(Schedule::class)->events())->filter(fn (Event $event): bool => str_contains((string) $event->command, 'premium-chapters:')))->toBeEmpty();
 });
+
+test('a subscription this Stripe account does not have stops nothing and is left as it is', function () {
+    $reader = $this->site->reader;
+    $buyer = $this->site->buyer;
+    // Made with test keys, before the site changed to live ones.
+    app(Subscriptions::class)->sync(stripeSubscription($buyer));
+    app(Subscriptions::class)->sync(stripeSubscription($reader));
+    stripeActivity(subscriptions: [stripeSubscription($reader, 'canceled')]);
+
+    $this->artisan('premium-chapters:reconcile')
+        ->expectsOutput("Locked paid chapters again for user #{$reader->id}: subscription sub_fixture_{$reader->id} is canceled.")
+        ->expectsOutput("Skipped 1 subscription this Stripe account does not have, made with other keys such as test keys: sub_fixture_{$buyer->id}.")
+        ->expectsOutput('2 changes.')
+        ->assertExitCode(0);
+
+    // Wrong keys entered for a moment must not lock anyone out.
+    expect(app(Entitlements::class)->subscribes($buyer))->toBeTrue();
+});
+
+test('any other error reading a subscription still stops reconcile', function () {
+    app(Subscriptions::class)->sync(stripeSubscription($this->site->reader));
+    $stripe = stripeActivity();
+    $stripe->routes['GET /v1/subscriptions/sub_fixture_'.$this->site->reader->id] = [403, ['error' => ['type' => 'invalid_request_error', 'message' => 'Not permitted.']]];
+
+    $this->artisan('premium-chapters:reconcile')
+        ->expectsOutput('Stripe could not be read (PermissionException). Run it again later.')
+        ->assertExitCode(1);
+});
+
+test('reconcile records a payment whose chapter was deleted meanwhile, once', function () {
+    $session = paidSession($this->site->reader, $this->site->paid, ['payment_intent' => 'pi_fixture_late']);
+    $this->site->paid->delete();
+    stripeActivity(sessions: [$session]);
+
+    $this->artisan('premium-chapters:reconcile')
+        ->expectsOutput("Recorded a payment for a deleted chapter for user #{$this->site->reader->id} that unlocks nothing (Checkout {$session['id']}). Refund payment pi_fixture_late in Stripe.")
+        ->expectsOutput('1 change.');
+    $this->artisan('premium-chapters:reconcile')->expectsOutput('No changes.');
+
+    expect(Entitlement::query()->sole()->reason)->toBe('undelivered');
+});

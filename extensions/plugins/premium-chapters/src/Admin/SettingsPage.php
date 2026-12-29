@@ -18,6 +18,7 @@ use KomaEngine\PremiumChapters\StripeCredentials;
 use KomaEngine\PremiumChapters\StripeEvents;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Stripe\Exception\ApiErrorException;
 
 /**
  * Premium Chapters → Settings: the site currency, the Stripe keys, and the
@@ -69,14 +70,17 @@ class SettingsPage extends Component
     public function save(): void
     {
         Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
-        $this->reset('saved');
+        $this->reset('saved', 'planResult');
 
         $this->validate([
             'currency' => ['required', Rule::in(array_keys(Currencies::options()))],
             'publishableKey' => ['nullable', 'string', 'max:255'],
-            'secretKey' => ['nullable', 'string', 'max:255'],
-            'webhookSecret' => ['nullable', 'string', 'max:255'],
+            // Spaces around a pasted key are dropped; one inside it is a bad copy.
+            'secretKey' => ['nullable', 'string', 'max:255', 'regex:/^\s*\S*\s*$/'],
+            'webhookSecret' => ['nullable', 'string', 'max:255', 'regex:/^\s*\S*\s*$/'],
         ], [
+            'secretKey.regex' => 'A Stripe key has no spaces in it. Copy it again from the Stripe Dashboard.',
+            'webhookSecret.regex' => 'A signing secret has no spaces in it. Copy it again from the Stripe Dashboard.',
             'currency.required' => 'Choose the currency this site sells in.',
         ]);
 
@@ -96,6 +100,7 @@ class SettingsPage extends Component
         $this->settings()->set('currency', $this->currency);
 
         $credentials = StripeCredentials::forSite();
+        $secretKey = $credentials->get(StripeCredentials::SECRET_KEY);
         if (! $credentials->fromEnvironment(StripeCredentials::PUBLISHABLE_KEY)) {
             $credentials->store(StripeCredentials::PUBLISHABLE_KEY, $this->publishableKey);
         }
@@ -108,6 +113,10 @@ class SettingsPage extends Component
 
         $this->reset('secretKey', 'webhookSecret', 'connection');
         $this->saved = 'Settings saved.';
+
+        if ($credentials->get(StripeCredentials::SECRET_KEY) !== $secretKey) {
+            $this->checkPlan();
+        }
     }
 
     /** Remove a stored secret key or webhook secret. */
@@ -127,6 +136,31 @@ class SettingsPage extends Component
         Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
 
         $this->connection = $stripe->test(StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY));
+        if ($this->connection['ok']) {
+            $this->checkPlan();
+        }
+    }
+
+    /**
+     * Say so beside the plan when the Stripe account in use does not have it,
+     * as after changing test keys to live ones: readers could not subscribe.
+     */
+    private function checkPlan(): void
+    {
+        $this->reset('planResult');
+        $secretKey = StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY);
+        if ($secretKey === '' || Plan::current() === null) {
+            return;
+        }
+
+        try {
+            if (app(Plan::class)->isMissingFrom(StripeConnection::client($secretKey))) {
+                $this->fillPlan();
+                $this->planResult = ['ok' => false, 'message' => 'Readers cannot subscribe: this plan is not on sale in the Stripe account the saved key belongs to. That happens when test keys are changed to live ones. Click Save plan to create it there.'];
+            }
+        } catch (ApiErrorException) {
+            // Test connection says what is wrong with the key.
+        }
     }
 
     /** Create the plan's Product and Price in Stripe, replacing the previous pair. */

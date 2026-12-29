@@ -4,9 +4,13 @@ namespace KomaEngine\PremiumChapters;
 
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use KomaEngine\PremiumChapters\Models\Entitlement;
 use KomaEngine\PremiumChapters\Models\Subscription;
+use Stripe\Exception\ApiErrorException;
 use Stripe\StripeClient;
 
 /**
@@ -25,6 +29,8 @@ final class Subscriptions
     /** Statuses Stripe never leaves, so reconcile stops reading them. */
     public const FINAL_STATUSES = ['canceled', 'incomplete_expired'];
 
+    private const MISSING = 'premium-chapters:missing-subscription:';
+
     public function __construct(private readonly Entitlements $entitlements) {}
 
     /** Whether a Stripe subscription, or an event's copy of one, is this site's or already followed. */
@@ -39,13 +45,29 @@ final class Subscriptions
     }
 
     /**
-     * Read one subscription from Stripe now, for {@see sync()}.
+     * Read one subscription from Stripe now, for {@see sync()}; with its
+     * latest invoice when the reader is to pay it. One the account does not
+     * have is remembered for a day, so its reader is not asked to pay it.
      *
      * @return array<string, mixed>
+     *
+     * @throws ApiErrorException
      */
-    public static function fetch(StripeClient $stripe, string $id): array
+    public static function fetch(StripeClient $stripe, string $id, bool $withInvoice = false): array
     {
-        return $stripe->subscriptions->retrieve($id)->toArray();
+        try {
+            $subscription = $stripe->subscriptions->retrieve($id, $withInvoice ? ['expand' => ['latest_invoice']] : null)->toArray();
+        } catch (ApiErrorException $e) {
+            if (StripeConnection::isMissing($e)) {
+                Cache::put(self::MISSING.$id, true, now()->addDay());
+            }
+
+            throw $e;
+        }
+
+        Cache::forget(self::MISSING.$id);
+
+        return $subscription;
     }
 
     /**
@@ -75,19 +97,26 @@ final class Subscriptions
             if ($row === null) {
                 $userId = $object['metadata']['koma_user_id'] ?? null;
                 if (! SiteTag::owns($object['metadata'] ?? null)
-                    || ! is_string($userId) || ! ctype_digit($userId)
-                    || ! User::query()->whereKey((int) $userId)->exists()) {
+                    || ! is_string($userId) || ! ctype_digit($userId)) {
                     return [];
                 }
 
+                // Paid by an account deleted meanwhile: kept, as Stripe goes
+                // on charging for it until staff cancel it there.
+                $exists = User::query()->whereKey((int) $userId)->exists();
+                $abandoned = ! $exists && ! in_array($status, self::FINAL_STATUSES, true);
                 $row = Subscription::query()->create([
-                    'user_id' => (int) $userId,
+                    'user_id' => $exists ? (int) $userId : null,
                     'stripe_customer_id' => $customer,
                     'stripe_subscription_id' => $id,
                     'status' => $status,
                     'current_period_end' => self::periodEnd($object),
                 ]);
-                $changes[] = 'Recorded subscription '.$id.' for user #'.$userId.' ('.$status.').';
+                $changes[] = 'Recorded subscription '.$id.' for user #'.$userId.' ('.$status.').'
+                    .($abandoned ? ' That account no longer exists: cancel the subscription in Stripe.' : '');
+                if ($abandoned) {
+                    Log::warning('Premium Chapters: '.$changes[0]);
+                }
             } else {
                 $before = $row->status;
                 $row->forceFill([
@@ -102,7 +131,7 @@ final class Subscriptions
             }
 
             return [...$changes, ...$this->applyAccess($row)];
-        });
+        }, Entitlements::ATTEMPTS);
 
         $this->entitlements->forget();
 
@@ -117,6 +146,28 @@ final class Subscriptions
             ->orderByRaw('case when status in (?, ?) then 0 else 1 end', self::LIVE_STATUSES)
             ->orderByDesc('id')
             ->first();
+    }
+
+    /**
+     * The reader's subscriptions that unlock nothing but have not ended, such
+     * as one whose renewal failed, newest first: Stripe still tries to
+     * collect them, so the reader pays instead of starting another.
+     *
+     * @return Collection<int, Subscription>
+     */
+    public static function unpaidFor(User $user): Collection
+    {
+        return Subscription::query()
+            ->where('user_id', $user->getKey())
+            ->whereNotIn('status', [...self::LIVE_STATUSES, ...self::FINAL_STATUSES])
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /** Whether the Stripe account in use had no such subscription when last asked. */
+    public static function isMissing(Subscription $subscription): bool
+    {
+        return Cache::has(self::MISSING.$subscription->stripe_subscription_id);
     }
 
     /** The Stripe customer to reuse for the reader's next subscription. */
@@ -164,7 +215,8 @@ final class Subscriptions
 
     /**
      * Stripe moved the period end from the subscription to its items in
-     * 2025; read either.
+     * 2025; read either. Dates are stored as the site's own clock time, so
+     * Stripe's timestamp is read in the site's timezone.
      *
      * @param  array<string, mixed>  $object
      */
@@ -177,6 +229,6 @@ final class Subscriptions
 
         $ends = array_filter($ends, 'is_int');
 
-        return $ends === [] ? null : CarbonImmutable::createFromTimestamp(max($ends));
+        return $ends === [] ? null : CarbonImmutable::createFromTimestamp(max($ends), config('app.timezone'));
     }
 }

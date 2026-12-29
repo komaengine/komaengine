@@ -98,13 +98,13 @@ test('a new plan replaces the old one and archives it in Stripe', function () {
         ->and(Plan::current()['price'])->toBe('price_fixture_new');
 });
 
-test('saving the same plan again calls nobody', function () {
+test('saving the same plan again only checks that Stripe still sells it', function () {
     savePremiumPlan();
-    $stripe = routedStripe();
+    $stripe = routedStripe(['GET /v1/prices/price_fixture_plan' => ['id' => 'price_fixture_plan', 'object' => 'price', 'active' => true]]);
 
     savePlanAs($this->admin, 'All paid chapters', '9.99', 'month')->assertSet('planResult.message', 'The plan is unchanged.');
 
-    expect($stripe->requests)->toBe([]);
+    expect($stripe->sent())->toBe(['GET /v1/prices/price_fixture_plan']);
 });
 
 test('a plan Stripe refuses changes nothing and leaves no Product behind', function () {
@@ -125,7 +125,7 @@ test('a plan Stripe refuses changes nothing and leaves no Product behind', funct
 
 test('a plan saved while the old one cannot be archived says so', function () {
     savePremiumPlan();
-    routedStripe(planCreated());
+    routedStripe(planCreated() + ['POST /v1/prices/price_fixture_plan' => [500, ['error' => ['type' => 'api_error', 'message' => 'Down.']]]]);
 
     savePlanAs($this->admin, 'All paid chapters', '12', 'month')
         ->assertSet('planResult.message', 'Plan saved. The previous plan could not be archived in Stripe; archive it in the Stripe Dashboard so nobody new can buy it.');
@@ -189,3 +189,62 @@ test('Settings lists every event the webhook needs', function () {
         $page->assertSee('<li>'.$event.'</li>', false);
     }
 });
+
+test('saving the same plan with other keys creates it in their account', function (array $price) {
+    savePremiumPlan();
+    $stripe = routedStripe(planCreated() + $price);
+
+    savePlanAs($this->admin, 'All paid chapters', '9.99', 'month')->assertSet('planResult', ['ok' => true, 'message' => 'Plan saved. Readers can now subscribe.']);
+
+    // Nothing of the old account's is touched: this one does not have it.
+    expect($stripe->sent())->toBe(['GET /v1/prices/price_fixture_plan', 'POST /v1/products', 'POST /v1/prices'])
+        ->and(Plan::current()['price'])->toBe('price_fixture_new');
+})->with([
+    'an account that never had it' => [[]],
+    'archived in the Dashboard' => [['GET /v1/prices/price_fixture_plan' => ['id' => 'price_fixture_plan', 'object' => 'price', 'active' => false]]],
+    'its Product archived' => [['GET /v1/prices/price_fixture_plan' => ['id' => 'price_fixture_plan', 'object' => 'price', 'active' => true, 'product' => ['id' => 'prod_fixture_plan', 'object' => 'product', 'active' => false]]]],
+]);
+
+test('the same plan stays when Stripe cannot be read', function () {
+    savePremiumPlan();
+    $stripe = routedStripe(planCreated() + ['GET /v1/prices/price_fixture_plan' => [500, ['error' => ['type' => 'api_error', 'message' => 'Down.']]]]);
+
+    savePlanAs($this->admin, 'All paid chapters', '9.99', 'month')->assertSet('planResult.ok', false);
+
+    expect($stripe->sent())->not->toContain('POST /v1/products')->and(Plan::current()['price'])->toBe('price_fixture_plan');
+});
+
+test('changing the secret key says when the plan is not in that account', function (bool $known) {
+    savePremiumPlan();
+    $stripe = routedStripe($known ? ['GET /v1/prices/price_fixture_plan' => ['id' => 'price_fixture_plan', 'object' => 'price', 'active' => true]] : []);
+    $notice = 'Readers cannot subscribe: this plan is not on sale in the Stripe account the saved key belongs to.';
+
+    $page = Livewire::actingAs($this->admin)->test(SettingsPage::class)->set('secretKey', 'plain-fixture-other-secret')->call('save')->assertHasNoErrors()->assertSet('saved', 'Settings saved.');
+
+    $known ? $page->assertDontSee($notice) : $page->assertSee($notice);
+    expect($stripe->sent())->toBe(['GET /v1/prices/price_fixture_plan'])->and(Plan::current())->not->toBeNull();
+
+    // Saving without a new key asks nobody.
+    $stripe->requests = [];
+    $page->call('save');
+    expect($stripe->requests)->toBe([]);
+})->with(['it has it' => true, 'it does not' => false]);
+
+test('Test connection notices the plan too, for keys set on the server', function () {
+    savePremiumPlan();
+    routedStripe(['GET /v1/balance' => ['object' => 'balance', 'livemode' => true]]);
+
+    Livewire::actingAs($this->admin)->test(SettingsPage::class)
+        ->call('testConnection')
+        ->assertSet('connection.ok', true)
+        ->assertSee('Readers cannot subscribe: this plan is not on sale in the Stripe account the saved key belongs to.');
+});
+
+test('a key with a space inside it is refused before it is saved', function (string $field) {
+    savePremiumPlan();
+    $stripe = routedStripe();
+
+    Livewire::actingAs($this->admin)->test(SettingsPage::class)->set($field, 'plain fixture secret')->call('save')->assertHasErrors([$field => 'regex']);
+
+    expect($stripe->requests)->toBe([])->and(StripeCredentials::forSite()->get(StripeCredentials::SECRET_KEY))->toBe(PREMIUM_TEST_SECRET_KEY);
+})->with(['secretKey', 'webhookSecret']);

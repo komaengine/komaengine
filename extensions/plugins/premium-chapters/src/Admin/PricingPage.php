@@ -6,6 +6,7 @@ use App\Models\Chapter;
 use App\Models\Series;
 use App\Support\Koma;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
@@ -16,6 +17,7 @@ use KomaEngine\PremiumChapters\Models\SeriesDefault;
 use KomaEngine\PremiumChapters\PremiumChaptersPlugin;
 use KomaEngine\PremiumChapters\Pricing;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -50,6 +52,10 @@ class PricingPage extends Component
 
     /** @var array<int, array{mode: string, price: string, free_from: string}> keyed by chapter ID, for the page shown */
     public array $chapters = [];
+
+    /** @var array<int, string> the Free from each chapter's form was filled with, to tell a date staff changed */
+    #[Locked]
+    public array $shownDates = [];
 
     /** @var array{target: string, message: string}|null what the last save did, shown beside its button */
     public ?array $saved = null;
@@ -132,11 +138,13 @@ class PricingPage extends Component
         $this->saved = null;
 
         $field = "chapters.{$chapterId}";
+        // A later date stored before there was a limit does not hold up other changes.
+        $limit = ($row['free_from'] ?? '') === ($this->shownDates[$chapterId] ?? '') ? [] : ['before:'.ChapterPrice::KEEP_PAID];
         $this->validate([
             "{$field}.mode" => ['required', 'in:'.implode(',', self::MODES)],
-            "{$field}.free_from" => ['nullable', 'date_format:Y-m-d'],
+            "{$field}.free_from" => ['nullable', 'date_format:Y-m-d', ...$limit],
         ], [
-            "{$field}.free_from.*" => 'Enter a date, or leave it empty.',
+            "{$field}.free_from.*" => 'Enter a date before 31 December 2037, or leave it empty.',
         ]);
 
         $price = match ($row['mode']) {
@@ -148,9 +156,7 @@ class PricingPage extends Component
             return;
         }
 
-        $freeFrom = ($row['free_from'] ?? '') === ''
-            ? null
-            : CarbonImmutable::createFromFormat('!Y-m-d', $row['free_from'], config('app.timezone'));
+        $freeFrom = $this->freeFrom($chapter, $price, (string) ($row['free_from'] ?? ''));
 
         if ($price === null && $freeFrom === null) {
             ChapterPrice::query()->whereKey($chapter->id)->delete();
@@ -171,6 +177,8 @@ class PricingPage extends Component
         $currency = $this->currency();
         $chapters = $this->seriesChapters();
         $summaries = [];
+        $keptPaid = ChapterPrice::query()->whereIn('chapter_id', $chapters->getCollection()->modelKeys())->get()
+            ->filter(fn (ChapterPrice $own): bool => $own->keepsPaid())->keyBy('chapter_id');
 
         foreach (Pricing::forChapters($chapters->getCollection(), $currency) as $id => $price) {
             $summaries[$id] = $price['price'] === null
@@ -178,7 +186,8 @@ class PricingPage extends Component
                 : Currencies::format($price['price'], (string) $price['currency'])
                     .($price['from'] === 'series' ? ' (series price)' : '')
                     .($price['sellable'] ? '' : ', not on sale: not the site currency')
-                    .($price['free_from'] ? ' · free from '.$price['free_from']->format('j M Y') : '');
+                    .($price['free_from'] ? ' · free from '.$price['free_from']->format('j M Y') : '')
+                    .($keptPaid->has($id) ? ' · stays paid' : '');
         }
 
         return view('premium-chapters::pricing-page', [
@@ -205,7 +214,9 @@ class PricingPage extends Component
 
         $chapters = $this->seriesChapters()->getCollection();
         $own = ChapterPrice::query()->whereIn('chapter_id', $chapters->modelKeys())->get()->keyBy('chapter_id');
+        $effective = Pricing::forChapters($chapters, $currency);
         $this->chapters = [];
+        $this->shownDates = [];
 
         foreach ($chapters as $chapter) {
             $price = $own->get($chapter->id);
@@ -216,9 +227,41 @@ class PricingPage extends Component
                     default => 'price',
                 },
                 'price' => $this->amount($price?->price ?: null, $price?->currency, $currency),
-                'free_from' => $price?->free_from?->format('Y-m-d') ?? '',
+                // The day the chapter opens, also when the series' days say so.
+                'free_from' => ($price?->freeDate() ?? $effective[$chapter->id]['free_from'])?->format('Y-m-d') ?? '',
             ];
+            $this->shownDates[$chapter->id] = $this->chapters[$chapter->id]['free_from'];
         }
+    }
+
+    /**
+     * The date to store for what staff left in Free from. A date they did not
+     * touch is kept as it is, with its time of day. One they emptied keeps the
+     * chapter paid, whatever early access the series has or gets. One that was
+     * empty all along does the same once the chapter is published; before
+     * that, early access sets the date at publication.
+     */
+    private function freeFrom(Chapter $chapter, ?int $price, string $typed): ?CarbonInterface
+    {
+        $own = ChapterPrice::query()->find($chapter->id);
+        $untouched = $typed === ($this->shownDates[$chapter->id] ?? '');
+
+        if ($typed !== '') {
+            return $untouched ? $own?->free_from : CarbonImmutable::createFromFormat('!Y-m-d', $typed, config('app.timezone'));
+        }
+
+        if ($untouched && $own?->free_from !== null) {
+            return $own->free_from;
+        }
+
+        $series = $this->seriesDefault();
+        $keepPaid = $untouched
+            ? $chapter->isPublished() && $series?->early_access_days !== null && ($price ?? $series->price) > 0
+            : $chapter->published_at !== null;
+
+        return $keepPaid
+            ? CarbonImmutable::createFromFormat('!Y-m-d', ChapterPrice::KEEP_PAID, config('app.timezone'))
+            : null;
     }
 
     /**

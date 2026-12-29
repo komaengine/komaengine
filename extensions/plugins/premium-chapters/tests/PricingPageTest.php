@@ -237,3 +237,161 @@ test('a chapter of another series cannot be priced from this one', function () {
 
     expect(ChapterPrice::count())->toBe(0);
 });
+
+test('emptying Free from keeps a published chapter paid', function (?string $mode) {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd', 'early_access_days' => 7]);
+    $chapter = Chapter::create(['series_id' => $this->series->id, 'number' => 9, 'status' => Chapter::STATUS_DRAFT]);
+    $chapter->publish();
+    $field = "chapters.{$chapter->id}";
+
+    $page = pricingPage($this->admin, $this->series)
+        ->assertSet("{$field}.free_from", now()->addDays(7)->format('Y-m-d'));
+    if ($mode === 'price') {
+        $page->set("{$field}.mode", 'price')->set("{$field}.price", '1.99');
+    }
+    $page->set("{$field}.free_from", '')
+        ->call('saveChapter', $chapter->id)
+        ->assertHasNoErrors()
+        ->assertSet("{$field}.free_from", '')
+        // Saving again, or changing only the price, does not bring the date back.
+        ->call('saveChapter', $chapter->id)
+        ->assertSet("{$field}.free_from", '')
+        ->assertDontSee('31 Dec 2037');
+
+    $this->travel(1)->years();
+    $offer = Pricing::forChapters(Chapter::query()->whereKey($chapter->id)->get(), 'usd')[$chapter->id];
+    expect($offer['price'])->toBe($mode === 'price' ? 199 : 299)->and($offer['free_from'])->toBeNull();
+
+    // A date typed later opens it as usual.
+    $page->set("{$field}.free_from", now()->addDay()->format('Y-m-d'))->call('saveChapter', $chapter->id);
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from->format('Y-m-d H:i:s'))->toBe(now()->addDay()->format('Y-m-d').' 00:00:00');
+})->with(['at the series price' => null, 'at its own price' => 'price']);
+
+test('the page shows the day a chapter opens by the series\' early access, and emptying it holds', function () {
+    // Published before the module was there, so only the series' days open it.
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd', 'early_access_days' => 7]);
+    $chapter = $this->chapters->first();
+    $field = "chapters.{$chapter->id}";
+
+    $page = pricingPage($this->admin, $this->series)->assertSet("{$field}.free_from", '2026-11-09')->call('saveChapter', $chapter->id);
+    expect(ChapterPrice::count())->toBe(0);
+
+    $page->set("{$field}.free_from", '')->call('saveChapter', $chapter->id);
+    expect(Pricing::forChapters(Chapter::query()->whereKey($chapter->id)->get(), 'usd')[$chapter->id])->toMatchArray(['price' => 299, 'free_from' => null]);
+});
+
+test('a price set on a free chapter holds when Free from is empty', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'early_access_days' => 7]);
+    $chapter = $this->chapters->first();
+    $field = "chapters.{$chapter->id}";
+
+    pricingPage($this->admin, $this->series)
+        ->assertSet("{$field}.free_from", '')
+        ->set("{$field}.mode", 'price')->set("{$field}.price", '1.99')
+        ->call('saveChapter', $chapter->id)->assertHasNoErrors();
+
+    expect(Pricing::forChapters(Chapter::query()->whereKey($chapter->id)->get(), 'usd')[$chapter->id])->toMatchArray(['price' => 199, 'free_from' => null]);
+});
+
+test('changing only the price keeps the hour early access ends', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd', 'early_access_days' => 7]);
+    $this->travelTo(CarbonImmutable::parse('2026-12-01 18:30:00'));
+    $chapter = Chapter::create(['series_id' => $this->series->id, 'number' => 9, 'status' => Chapter::STATUS_DRAFT]);
+    $chapter->publish();
+
+    pricingPage($this->admin, $this->series)
+        ->set("chapters.{$chapter->id}.mode", 'price')->set("chapters.{$chapter->id}.price", '1.99')
+        ->call('saveChapter', $chapter->id)->assertHasNoErrors();
+
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from->format('Y-m-d H:i:s'))->toBe('2026-12-08 18:30:00');
+});
+
+test('a draft with no date is left to early access', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd', 'early_access_days' => 7]);
+    $chapter = Chapter::create(['series_id' => $this->series->id, 'number' => 9, 'status' => Chapter::STATUS_DRAFT]);
+    $page = pricingPage($this->admin, $this->series)
+        ->set("chapters.{$chapter->id}.mode", 'price')->set("chapters.{$chapter->id}.price", '1.99')
+        ->call('saveChapter', $chapter->id)->assertHasNoErrors();
+
+    $chapter->publish();
+    $date = ChapterPrice::query()->findOrFail($chapter->id)->free_from;
+    expect($date?->format('Y-m-d'))->toBe(now()->addDays(7)->format('Y-m-d'));
+
+    // Saved again from the page opened before it was published.
+    $page->call('saveChapter', $chapter->id);
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from->equalTo($date))->toBeTrue();
+});
+
+test('emptying Free from holds when the series gets early access later', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd']);
+    $chapter = $this->chapters->first();
+    ChapterPrice::create(['chapter_id' => $chapter->id, 'free_from' => now()->addDays(3)->startOfDay()]);
+
+    pricingPage($this->admin, $this->series)->set("chapters.{$chapter->id}.free_from", '')->call('saveChapter', $chapter->id)->assertHasNoErrors();
+    SeriesDefault::query()->update(['early_access_days' => 7]);
+    $this->travel(1)->years();
+
+    expect(Pricing::forChapters(Chapter::query()->whereKey($chapter->id)->get(), 'usd')[$chapter->id])->toMatchArray(['price' => 299, 'free_from' => null]);
+});
+
+test('pricing a scheduled chapter leaves its date to early access', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'early_access_days' => 7]);
+    $chapter = Chapter::create(['series_id' => $this->series->id, 'number' => 9, 'status' => Chapter::STATUS_DRAFT]);
+    $chapter->scheduleFor(now()->addDay());
+
+    pricingPage($this->admin, $this->series)
+        ->set("chapters.{$chapter->id}.mode", 'price')->set("chapters.{$chapter->id}.price", '1.99')
+        ->call('saveChapter', $chapter->id)->assertHasNoErrors();
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from)->toBeNull();
+
+    $this->travel(2)->days();
+    $chapter->fresh()->publishDue();
+    $published = $chapter->fresh()->published_at;
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from->format('Y-m-d'))->toBe($published->copy()->addDays(7)->format('Y-m-d'));
+});
+
+test('a Free from the database cannot hold is refused', function () {
+    siteCurrency('usd');
+    $chapter = $this->chapters->first();
+    $field = "chapters.{$chapter->id}";
+
+    pricingPage($this->admin, $this->series)->set("{$field}.free_from", '2037-12-31')->call('saveChapter', $chapter->id)
+        ->assertHasErrors(["{$field}.free_from"])->assertSee('Enter a date before 31 December 2037, or leave it empty.')
+        ->set("{$field}.free_from", '2037-12-30')->call('saveChapter', $chapter->id)->assertHasNoErrors();
+});
+
+test('a chapter staff keep paid says so, also after a take-down', function () {
+    siteCurrency('usd');
+    SeriesDefault::create(['series_id' => $this->series->id, 'price' => 299, 'currency' => 'usd', 'early_access_days' => 7]);
+    $chapter = Chapter::create(['series_id' => $this->series->id, 'number' => 9, 'status' => Chapter::STATUS_DRAFT]);
+    $chapter->publish();
+
+    pricingPage($this->admin, $this->series)->assertDontSee('stays paid')
+        ->set("chapters.{$chapter->id}.free_from", '')->call('saveChapter', $chapter->id)
+        ->assertSee('USD 2.99 (series price) · stays paid');
+    $chapter->unpublish();
+    pricingPage($this->admin, $this->series)->assertSee('USD 2.99 (series price) · stays paid');
+
+    // The way back to early access, as the guide gives it.
+    $page = pricingPage($this->admin, $this->series)->set("chapters.{$chapter->id}.free_from", now()->addDay()->format('Y-m-d'))->call('saveChapter', $chapter->id);
+    $page->set("chapters.{$chapter->id}.free_from", '')->call('saveChapter', $chapter->id)->assertDontSee('stays paid');
+    $chapter->publish();
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->free_from->format('Y-m-d'))->toBe(now()->addDays(7)->format('Y-m-d'));
+});
+
+test('a date past the limit stored before does not hold up a price change', function () {
+    siteCurrency('usd');
+    $chapter = $this->chapters->first();
+    ChapterPrice::create(['chapter_id' => $chapter->id, 'price' => 199, 'currency' => 'usd', 'free_from' => '2040-01-01 00:00:00']);
+
+    pricingPage($this->admin, $this->series)->set("chapters.{$chapter->id}.price", '2.99')->call('saveChapter', $chapter->id)->assertHasNoErrors();
+
+    expect(ChapterPrice::query()->findOrFail($chapter->id)->only(['price']))->toBe(['price' => 299]);
+});

@@ -24,10 +24,10 @@
                     Stripe handles billing; contact this site to change or cancel it.
                 </p>
             @endif
-            @if (! $subscribes && $plan)
+            @if (! $subscribes && ($plan || $owes))
                 <form method="POST" action="{{ route('plugin.premium-chapters.subscribe') }}">
                     @csrf
-                    <button type="submit" class="koma-button">Subscribe for {{ $plan }}</button>
+                    <button type="submit" class="koma-button">{{ $owes ? 'Pay for your subscription' : 'Subscribe for '.$plan }}</button>
                 </form>
             @elseif (! $subscription)
                 <p>You do not subscribe.</p>
@@ -45,7 +45,7 @@
                             @else
                                 A chapter that is no longer on this site
                             @endif
-                            · {{ $entitlement->revoked_at ? 'Refunded or revoked' : 'Unlocked '.$entitlement->granted_at->format('j M Y') }}
+                            · {{ $entitlement->readerStatus() }}
                         </li>
                     @endforeach
                 </ul>

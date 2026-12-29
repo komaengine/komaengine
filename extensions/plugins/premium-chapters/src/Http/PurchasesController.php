@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use KomaEngine\PremiumChapters\Entitlements;
 use KomaEngine\PremiumChapters\Models\Entitlement;
+use KomaEngine\PremiumChapters\Paywall;
 use KomaEngine\PremiumChapters\Plan;
 use KomaEngine\PremiumChapters\Subscriptions;
 
@@ -21,7 +22,7 @@ final class PurchasesController
     /** How many unlocks the account page's Purchases section lists. */
     public const ACCOUNT_ROWS = 5;
 
-    public function __invoke(Request $request, Entitlements $entitlements): View
+    public function __invoke(Request $request, Entitlements $entitlements, Paywall $paywall): View
     {
         $user = $request->user();
         $plan = Plan::onSale();
@@ -29,6 +30,7 @@ final class PurchasesController
         return view('premium-chapters::purchases', [
             'subscription' => Subscriptions::latestFor($user),
             'subscribes' => $entitlements->subscribes($user),
+            'owes' => ! $entitlements->subscribes($user) && $paywall->owesSubscription($user),
             'plan' => $plan !== null ? Plan::label($plan) : null,
             'status' => session(CheckoutController::STATUS),
             'entitlements' => self::unlocks($user)->get(),

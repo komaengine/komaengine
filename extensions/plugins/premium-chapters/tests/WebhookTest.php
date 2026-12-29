@@ -2,8 +2,11 @@
 
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Settings\Settings;
+use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use KomaEngine\PremiumChapters\Models\Entitlement;
 use KomaEngine\PremiumChapters\Models\WebhookEvent;
@@ -87,12 +90,6 @@ test('events that prove no payment are recorded and grant nothing', function (Cl
     'completed but unpaid' => [fn ($site) => stripeEvent('checkout.session.completed', paidSession($site->reader, $site->paid, ['payment_status' => 'unpaid']))],
     'another kind of event' => [fn ($site) => stripeEvent('invoice.paid', ['id' => 'in_fixture', 'object' => 'invoice'])],
     'a session not created by this module' => [fn ($site) => stripeEvent('checkout.session.completed', paidSession($site->reader, $site->paid, ['metadata' => ['order' => '42']]))],
-    'a chapter that no longer exists' => [function ($site) {
-        $session = paidSession($site->reader, $site->paid);
-        $session['metadata']['koma_chapter_id'] = '999999';
-
-        return stripeEvent('checkout.session.completed', $session);
-    }],
 ]);
 
 test('an event that fails while being handled leaves no record, so Stripe retries it', function () {
@@ -107,5 +104,55 @@ test('the webhook answers 404 once the module is disabled', function () {
     app(PluginManager::class)->disable('premium-chapters');
 
     postStripeEvent($this, $this->completed)->assertNotFound();
+    expect(WebhookEvent::count())->toBe(0);
+});
+
+test('a payment for a chapter deleted meanwhile is kept for staff to refund', function () {
+    Log::spy();
+    $session = paidSession($this->site->reader, $this->site->paid, ['payment_intent' => 'pi_fixture_late']);
+    $this->site->paid->delete();
+
+    postStripeEvent($this, stripeEvent('checkout.session.completed', $session))->assertOk();
+
+    $entitlement = Entitlement::query()->sole();
+    expect($entitlement->only(['user_id', 'chapter_id', 'stripe_payment_intent_id', 'revoked_at', 'reason']))->toBe([
+        'user_id' => $this->site->reader->id, 'chapter_id' => null, 'stripe_payment_intent_id' => 'pi_fixture_late', 'revoked_at' => null, 'reason' => 'undelivered',
+    ]);
+    Log::shouldHaveReceived('warning')->once()->with("Premium Chapters: Recorded a payment for a deleted chapter for user #{$this->site->reader->id} that unlocks nothing (Checkout {$session['id']}). Refund payment pi_fixture_late in Stripe.");
+
+    // The reader and staff both see what became of the money.
+    $this->actingAs($this->site->reader)->get(route('plugin.premium-chapters.purchases'))
+        ->assertSee('A chapter that is no longer on this site')
+        ->assertSee('but the chapter had been removed. Contact this site for a refund.');
+    $admin = User::factory()->create();
+    $admin->assignRole('Administrator');
+    $this->actingAs($admin)->get(route('admin.plugin.premium-chapters.sales'))
+        ->assertSee('Unlocked nothing: refund it in Stripe')
+        ->assertSeeInOrder(['Chapter unlocks', '0', 'Subscribers']);
+
+    // The refund closes it.
+    routedStripe();
+    postStripeEvent($this, stripeEvent('charge.refunded', ['id' => 'ch_fixture_late', 'object' => 'charge', 'refunded' => true, 'payment_intent' => 'pi_fixture_late'], 'evt_fixture_2'))->assertOk();
+    expect($entitlement->fresh()->reason)->toBe('refunded')->and($entitlement->fresh()->revoked_at)->not->toBeNull();
+});
+
+test('a payment from an account deleted meanwhile is kept and unlocks nothing', function () {
+    $session = paidSession($this->site->reader, $this->site->paid);
+    $this->site->reader->delete();
+
+    postStripeEvent($this, stripeEvent('checkout.session.completed', $session))->assertOk();
+
+    expect(Entitlement::query()->sole()->only(['user_id', 'chapter_id', 'reason']))->toBe(['user_id' => null, 'chapter_id' => $this->site->paid->id, 'reason' => 'undelivered']);
+});
+
+test('only the same event counts as a duplicate, not another row that is there already', function () {
+    Entitlement::creating(fn () => throw new UniqueConstraintViolationException('testing', 'insert into other_table', [], new PDOException('Duplicate entry')));
+
+    try {
+        postStripeEvent($this, $this->completed)->assertServerError();
+    } finally {
+        Entitlement::flushEventListeners();
+    }
+
     expect(WebhookEvent::count())->toBe(0);
 });

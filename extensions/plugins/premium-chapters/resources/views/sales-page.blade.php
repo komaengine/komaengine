@@ -38,6 +38,8 @@
                     <div class="text-muted">{{ $entitlement->granted_at->format('j M Y, H:i') }}</div>
                     @if ($entitlement->revoked_at)
                         <div class="font-bold text-koma">Revoked{{ $entitlement->reason ? ': '.$entitlement->reason : '' }}</div>
+                    @elseif ($entitlement->isUndelivered())
+                        <div class="font-bold text-koma">Unlocked nothing: refund it in Stripe</div>
                     @else
                         <div class="font-bold text-[oklch(0.4_0.12_150)]">Active</div>
                     @endif

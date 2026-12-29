@@ -1,7 +1,7 @@
 {
     "name": "Premium Chapters",
     "slug": "premium-chapters",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Sell chapter unlocks and a site-wide subscription through your own Stripe account, with early access for paid chapters.",
     "author": "KomaEngine",
     "requires": {

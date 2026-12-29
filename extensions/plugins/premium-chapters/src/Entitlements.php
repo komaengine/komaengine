@@ -18,6 +18,9 @@ use Stripe\StripeClient;
  */
 final class Entitlements
 {
+    /** Tries of a transaction that loses to another one on MySQL (a deadlock). */
+    public const ATTEMPTS = 3;
+
     /** @var array<string, bool> */
     private array $owned = [];
 
@@ -71,10 +74,12 @@ final class Entitlements
     /**
      * Unlock the chapter a Checkout Session paid for. Anything short of a
      * complete, paid, one-time session that this site created, naming one
-     * existing account and chapter (and, when given, the expected ones),
-     * grants nothing. A session grants once: the same session again returns
-     * its entitlement, even a revoked one, and a reader who already owns the
-     * chapter keeps the one entitlement they have.
+     * account and chapter (and, when given, the expected ones), grants
+     * nothing. A session grants once: the same session again returns its
+     * entitlement, even a revoked one. A second payment for the same chapter
+     * is an entitlement of its own, so refunding either leaves the other. A
+     * payment whose chapter or account was deleted meanwhile is recorded as
+     * undelivered: it unlocks nothing, and Sales asks staff to refund it.
      *
      * @param  array<string, mixed>  $session  the Checkout Session as Stripe returns it
      */
@@ -119,12 +124,15 @@ final class Entitlements
             return null;
         }
 
-        $entitlement = Entitlement::query()
+        // Locked, so MySQL reads the latest rows: a plain read would hide a
+        // purchase recorded at this moment from recordCheckout() below.
+        $entitlements = Entitlement::query()
             ->where('kind', Entitlement::KIND_CHAPTER)
             ->where('stripe_payment_intent_id', $paymentIntent)
-            ->first();
+            ->lockForUpdate()
+            ->get();
 
-        if ($entitlement === null) {
+        if ($entitlements->isEmpty()) {
             $recorded = $session !== null && ($session['payment_intent'] ?? null) === $paymentIntent
                 ? $this->recordCheckout($session, null, null, $reason)
                 : null;
@@ -137,17 +145,19 @@ final class Entitlements
                 return 'Recorded the '.$reason.' purchase of '.self::describe($recorded).' (payment '.$paymentIntent.'), so it never unlocks.';
             }
 
-            $entitlement = $recorded;
+            $entitlements->push($recorded);
         }
 
-        if ($entitlement->revoked_at !== null) {
+        // Version 1.0.0 could record one payment twice; every row of it goes.
+        $active = $entitlements->whereNull('revoked_at');
+        if ($active->isEmpty()) {
             return null;
         }
 
-        $entitlement->forceFill(['revoked_at' => now(), 'reason' => $reason])->save();
+        $active->each(fn (Entitlement $entitlement) => $entitlement->forceFill(['revoked_at' => now(), 'reason' => $reason])->save());
         $this->forget();
 
-        return 'Locked '.self::describe($entitlement).' again: payment '.$paymentIntent.' was '.$reason.'.';
+        return 'Locked '.self::describe($active->first()).' again: payment '.$paymentIntent.' was '.$reason.'.';
     }
 
     /** Forget this request's lookups after a change. */
@@ -155,6 +165,14 @@ final class Entitlements
     {
         $this->owned = [];
         $this->subscribers = [];
+    }
+
+    /** What a new purchase did, for reports and logs. */
+    public static function describeGrant(Entitlement $entitlement): string
+    {
+        return $entitlement->isUndelivered()
+            ? 'Recorded a payment for '.self::describe($entitlement).' that unlocks nothing (Checkout '.$entitlement->stripe_object_id.'). Refund payment '.($entitlement->stripe_payment_intent_id ?? 'of that Checkout').' in Stripe.'
+            : 'Unlocked '.self::describe($entitlement).' from Checkout '.$entitlement->stripe_object_id.'.';
     }
 
     /** "Ink Harbor · Chapter 3 for user #12", for reports and logs. */
@@ -192,16 +210,14 @@ final class Entitlements
             return null;
         }
 
-        $user = User::query()->find((int) $userId);
-        $chapter = Chapter::query()->find((int) $chapterId);
-        if ($user === null || $chapter === null) {
-            return null;
-        }
-
-        $entitlement = DB::transaction(function () use ($sessionId, $paymentIntent, $user, $chapter, $revokedReason): Entitlement {
+        $entitlement = DB::transaction(function () use ($sessionId, $paymentIntent, $userId, $chapterId, $revokedReason): Entitlement {
             // One grant at a time per reader, so the return page and the
-            // webhook cannot both add a row for the same chapter.
-            User::query()->whereKey($user->getKey())->lockForUpdate()->first();
+            // webhook cannot both add a row for the same session. The lock
+            // comes before any other read: on MySQL the first plain read fixes
+            // what the rest of the transaction sees.
+            $user = User::query()->whereKey((int) $userId)->lockForUpdate()->first();
+            $chapter = Chapter::query()->find((int) $chapterId);
+            $delivered = $user !== null && $chapter !== null;
 
             $existing = Entitlement::query()->where('stripe_object_id', $sessionId)->first();
             if ($existing !== null) {
@@ -212,30 +228,18 @@ final class Entitlements
                 return $existing;
             }
 
-            if ($revokedReason === null) {
-                $owned = Entitlement::query()->active()
-                    ->where('kind', Entitlement::KIND_CHAPTER)
-                    ->where('user_id', $user->getKey())
-                    ->where('chapter_id', $chapter->getKey())
-                    ->first();
-
-                if ($owned !== null) {
-                    return $owned;
-                }
-            }
-
             return Entitlement::query()->create([
-                'user_id' => $user->getKey(),
+                'user_id' => $user?->getKey(),
                 'kind' => Entitlement::KIND_CHAPTER,
-                'chapter_id' => $chapter->getKey(),
+                'chapter_id' => $chapter?->getKey(),
                 'source' => 'purchase',
                 'stripe_object_id' => $sessionId,
                 'stripe_payment_intent_id' => $paymentIntent,
                 'granted_at' => now(),
                 'revoked_at' => $revokedReason !== null ? now() : null,
-                'reason' => $revokedReason,
+                'reason' => $revokedReason ?? ($delivered ? null : Entitlement::UNDELIVERED),
             ]);
-        });
+        }, self::ATTEMPTS);
 
         $this->forget();
 
