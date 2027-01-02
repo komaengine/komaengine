@@ -2,7 +2,7 @@
     @if ($currency === null)
         <div class="border-l-2 border-koma bg-koma-soft px-3 py-2.5 text-[12px] text-[#6d3329]">
             <div class="font-bold">No currency yet</div>
-            <div class="mt-0.5">Choose the site currency in <a href="{{ route('admin.plugin.premium-chapters.settings') }}" class="font-bold text-koma hover:underline">Premium Chapters → Settings</a> before setting prices.</div>
+            <div class="mt-0.5">Choose the site currency in <a href="{{ route('admin.plugin.premium-chapters.settings') }}" class="font-bold text-[#6d3329] underline">Premium Chapters → Settings</a> before setting prices.</div>
         </div>
     @endif
 

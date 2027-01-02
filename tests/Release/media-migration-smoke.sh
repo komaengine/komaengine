@@ -339,7 +339,7 @@ support hashes local > "$OUT/original.json"
 OBJECTS="$(json_field "$OUT/original.json" count)"
 BYTES="$(json_field "$OUT/original.json" bytes)"
 assert_serves "$OUT/original.json"
-say "stored $OBJECTS files, $BYTES bytes ($PAGES real pages, a cover and thumbnail, a logo, $SMALL small and $LARGE large plugin files) in $(since "$started") s"
+say "stored $OBJECTS files, $BYTES bytes ($PAGES real pages with a watermark, so two files each, a cover and thumbnail, a logo, $SMALL small and $LARGE large plugin files) in $(since "$started") s"
 
 STEP='starting the reader'
 READER_URLS="$(json_field "$OUT/seed.json" reader_url) $(json_field "$OUT/seed.json" page_url) $(json_field "$OUT/seed.json" cover_url) $(json_field "$OUT/seed.json" logo_url)"

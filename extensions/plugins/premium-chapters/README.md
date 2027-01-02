@@ -7,7 +7,8 @@ never sees the payments. Sell only work you have the right to sell.
 
 Install it from **Plugins → Add new** in the KomaEngine admin (KomaEngine 1.3
 or later), then enable it and connect your Stripe account under
-**Premium Chapters → Settings**. It stays off until you enable it.
+**Premium Chapters → Settings**. It stays off until you enable it. On KomaEngine
+1.5 or later, your subscribers also see no ads, unless you turn that off.
 
 The operator guide, `docs/premium-chapters.md` in the KomaEngine repository,
 covers setup, the Stripe webhook, prices, the subscription, early access,

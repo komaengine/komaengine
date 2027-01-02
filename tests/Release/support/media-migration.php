@@ -27,6 +27,9 @@ use App\Media\Migration\MediaMigrationState;
 use App\Media\Migration\MediaWriteFreeze;
 use App\Media\SeriesCoverService;
 use App\Media\StorageMarker;
+use App\Media\Watermark\Mark;
+use App\Media\Watermark\Watermark;
+use App\Models\Page;
 use App\Models\Series;
 use App\Publishing\ChapterUploadService;
 use Illuminate\Contracts\Console\Kernel;
@@ -101,11 +104,19 @@ switch ($action) {
         $cover = app(SeriesCoverService::class)->prepare(noisyImage(900, 1350, 'cover.png'), 0.5, 0.5, 1.0);
         $series->forceFill($cover->attributes())->save();
 
+        // With a watermark, so each page has two files to move.
+        $logo = Watermark::DIRECTORY.'/mark-'.str_repeat('a', 32).'.png';
+        Storage::disk('media')->put($logo, (string) noisyImage(300, 100, 'mark.png')->getContent());
+        app(Settings::class)->setMany([Watermark::KIND => Mark::LOGO, Watermark::LOGO => ['path' => $logo]]);
+
         $files = [];
         for ($number = 1; $number <= $pages; $number++) {
             $files[] = noisyImage(800, 1200, sprintf('%03d.png', $number));
         }
         $chapter = app(ChapterUploadService::class)->store($series, ['number' => 1, 'title' => 'Migration chapter'], $files, true);
+        if (Page::query()->whereNull('clean_path')->exists()) {
+            throw new RuntimeException('A page was stored without its watermark.');
+        }
         app(SiteBranding::class)->storeLogo(noisyImage(400, 160, 'logo.png'));
 
         $disk = Storage::disk('media');

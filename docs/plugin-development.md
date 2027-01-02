@@ -320,13 +320,16 @@ notifications and return nothing.
 | `chapter.access` | Filter | `ChapterAccessDecision $decision`, `Chapter $chapter`, `?User $viewer`, `string $context` (see below) |
 | `reader.locked_panel` | Filter | `Htmlable $content`, `ChapterAccessDecision $decision`, `Chapter $chapter`, `?User $viewer` (see below) |
 | `chapter.badges` | Filter | `array $badges`, `Collection $chapters`, `?User $viewer`; returns `[chapter_id => ['Label', …]]` (see below) |
-| `monetization.slot` | Filter | `Htmlable $content`, `string $slot`, `array $context` (see below) |
+| `monetization.slot` | Filter | `Htmlable $content`, `string $slot`, `array $context` (see [Ad spots](#community-monetization-slots)) |
+| `monetization.ad_free` | Filter | `bool $adFree`, `?User $viewer`; return `true` to show this reader no ads |
 | `archive.gallery_adapters` | Filter | `array $adapters` of `GalleryArchiveAdapter` instances |
 | `archive.import.multiple_enabled` | Filter | `bool $enabled`; only a strict `true` enables multi-file intake |
 | `archive.import.multiple_max_files` | Filter | `int $maximum` |
 | `koma.booted` | Action | none; fired after plugins have booted |
 | `series.saved`, `series.deleted` | Action | `Series $series` |
 | `chapter.saved`, `chapter.deleted`, `chapter.published`, `chapter.scheduled` | Action | `Chapter $chapter` |
+| `chapter.submitted` | Action | `Chapter $chapter`; it is a draft waiting for an editor, not public |
+| `chapter.reviewed` | Action | `Chapter $chapter`, `string $decision` (`approved` or `returned`), `User $editor`; an editor who publishes a waiting chapter in the series editor approves it. It runs once the decision is saved, so a callback that throws is reported and undoes nothing |
 | `page.saved`, `page.deleted` | Action | `Page $page` |
 | `reader.view` | Action | `Chapter $chapter` |
 | `analytics.event` | Action | `CommunityAnalyticsEvent $event` (see below) |
@@ -334,6 +337,7 @@ notifications and return nothing.
 | `comment.reported` | Action | `CommentReport $report`, `Comment $comment` |
 | `comment.moderated` | Action | `Comment $comment`, `string $action`, `User $moderator` |
 | `archive.import.finished` | Action | `SeriesArchiveImport $import` |
+| `watermark.finished` | Action | `string $action` (`apply` or `remove`), `int $changed`, `int $skipped` pages. It runs once, after the watermark was added to or removed from the pages already on the site; `page.saved` does not run for each of them |
 | `user.registered` | Action | `User $user` |
 
 Views can fire hooks too: `@action('hook.name', ...)` runs an action and
@@ -396,10 +400,23 @@ $context->livewire('stats-card', StatsCard::class); // <livewire:reading-note.st
   });
   ```
 
-  A top-level item may also have `children`. `icon` is the inside of a 24×24
-  stroked SVG, printed unescaped, as core's icons are; plugins are trusted
-  code, so never build it from user input. Without one, the item shows the
-  Plugins plug. Opening a child page also marks its core section current.
+  A top-level item may also have `children`, and from KomaEngine 1.5 so may an
+  item under a core one: its links pop out beside it, or are listed below it on
+  a narrow screen and while one of them is open. They go no deeper than that,
+  and someone who may not see such an item does not see its links either.
+  `icon` is the inside of a 24×24 stroked SVG, printed unescaped, as core's
+  icons are; plugins are trusted code, so never build it from user input.
+  Without one, a top-level item shows the Plugins plug.
+
+  Opening a page marks its item current, and the items above it. For a page the
+  menu does not list, such as an editor, name the page in the `match` of the
+  item it belongs to: `'match' => 'admin.plugin.reading-note.edit'`, or a list
+  of them. This works from 1.5, for pages of the same plugin.
+
+  KomaEngine 1.4 and earlier ignore the `children` of an item under a core one.
+  A plugin that also runs there adds a top-level item instead when
+  `version_compare(config('koma.version'), '1.5.0-dev', '<')`; `-dev` lets a
+  release candidate of 1.5.0 count as 1.5.0.
 
 ## Settings and capabilities
 
@@ -424,6 +441,7 @@ $manage = $context->capability('manage', 'Manage reading notes', ['Administrator
   restored onto a different `APP_KEY` needs them entered again.
   `setSecret($key, null)` clears one. Core's own Settings screen stays as it
   is; give the plugin its own settings page with `adminPage()`.
+  `$context->settings()` returns an `App\Engine\Plugins\PluginSettings`.
 - **Capabilities** are named `<slug>.<name>` and labelled for the
   capability matrix on **Users & Roles**. The first time the plugin boots
   with a capability declared, after it is enabled or after an update adds
@@ -432,6 +450,14 @@ $manage = $context->capability('manage', 'Manage reading notes', ['Administrator
   and records it, so a grant an operator later removes is never given back.
   Administrators pass every check whatever the grants. Changing grants is up
   to the operator; Koma has no role editor yet.
+- **Core's own permissions and settings.** Where one of core's permissions fits,
+  use it instead of declaring your own: `configure_monetization` is for a page
+  about ads or money, and `manage_settings` for what only administrators
+  should change. `$user->can('access-admin')` says whether somebody can open the
+  admin at all. Read a core setting with `Koma::setting('community_ads_enabled', false)`,
+  and link to its tab with `route('admin.settings', ['tab' => 'monetization'])`.
+  `Koma::formatDate($date)` prints a date in the site's format and time zone, and
+  `config('koma.docs_url')` is where KomaEngine's guides are.
 
 ## Database tables
 
@@ -505,6 +531,38 @@ Use the `media` disk only through its API (`put`, `get`, `readStream`,
 `writeStream`, `exists`, `delete`, `files`), never `path()` or PHP file
 functions on a path under `storage/app/media`. From 1.4 the media disk may be
 a bucket, which has no local path.
+
+From 1.5 a page's `image_path` may name a copy that carries the site's
+[watermark](watermark.md). `$page->originalPath()` names the file without it.
+Readers must never get that one, so do not link or serve it.
+
+Before you add or delete a file on the `media` disk, ask whether media may
+change. While an operator moves media to new storage it may not, and a file
+written then would be left behind:
+
+```php
+use App\Media\Migration\MediaWriteFreeze;
+use App\Media\Migration\MediaWritesFrozen;
+
+try {
+    app(MediaWriteFreeze::class)->assertWritable();
+} catch (MediaWritesFrozen $exception) {
+    // Show $exception->getMessage(). It says to try again later.
+}
+```
+
+For an uploaded image, `app(App\Media\ImageProcessor::class)->processLogo($file, $maxWidth, $maxHeight)`
+takes a JPEG, PNG, or WebP, makes it fit, leaves out what else the file
+carried, and returns its `bytes`, `extension`, `mimeType`, `width`, and
+`height`. It throws an `App\Media\ImageProcessingException`, with a message for
+the person who chose the file, when it is not such an image or it moves.
+
+To send a file from the `media` disk on a route of your own, wherever that disk
+is, return `app(App\Media\MediaDelivery::class)->immutableFile($path, $contentType)`.
+Browsers and shared caches may then keep it for a year, so use it only for files
+that everybody may see and whose names change with their contents. Add
+`->withoutMiddleware('web')` to the route, so that no visitor's cookie is cached
+with the file.
 
 ## Public pages and webhooks
 
@@ -784,8 +842,15 @@ Hook::addFilter('chapter.access', function (
   requests return 404. A chapter core hides keeps its usual 404.
 - **Editors.** Unpublished pages stay visible through the media route to
   anyone who can edit series, so the admin page manager can preview drafts.
-  Those requests also reach your callback with `$context` `media`. If your
-  plugin denies editors, they lose those previews, so let them through.
+  Those requests also reach your callback with `$context` `media`, once for the
+  chapter preview and once per image. If your plugin denies editors, they lose
+  those previews, so let them through.
+- **A draft's uploader.** Whoever uploaded a chapter sees its pages in the admin
+  while it is an unpublished, unscheduled draft and they may still upload
+  chapters. Your callback is not asked, so a price or a members-only rule set
+  before publication does not hide a chapter from the person working on it.
+  Once it is scheduled or published, they are a viewer like any other. A guard
+  that failed to start closes these pages too.
 - **Failures.** A callback that throws, or returns anything other than a
   `ChapterAccessDecision`, denies. The chapter stays locked rather than
   opening. Koma reports the exception and shows it on the Plugins screen as
@@ -902,9 +967,23 @@ decided.
 
 ## Community monetization slots
 
-When an administrator enables **Community advertising** under Settings →
-Monetization, each built-in theme renders one `header` and one `footer` slot.
-The core calls this filter once per rendered slot:
+When an administrator turns on **Enable Community advertising** under Settings →
+Monetization, the built-in themes ask plugins to fill these spots:
+
+| Slot | Where it is |
+|---|---|
+| `header`, `footer` | Below the header and in the footer of every page with the site's layout. The reader has neither. |
+| `home` | The home page: after the latest updates, or below the featured series in Tankōbon |
+| `browse` | Below the results and above the page links. A search that finds nothing has none. |
+| `series` | A series page, between the chapters and the discussion |
+| `reader-before` | Above the first page of a chapter, in vertical reading only |
+| `reader-between` | Between two pages, in vertical reading only. The filter is called after every page but the last. |
+| `reader-after` | Below the chapter and above its discussion, in every reading mode |
+
+The preview of a chapter has no ads, and neither does a chapter without pages. A
+locked chapter's page has only the header and footer.
+
+The core calls this filter once for each spot:
 
 ```php
 use App\Support\Facades\Hook;
@@ -920,11 +999,78 @@ Hook::addFilter('monetization.slot', function (Htmlable $content, string $slot, 
 });
 ```
 
-The filter receives an empty `HtmlString`, the slot name (`header` or
-`footer`), and a privacy-minimized context with `route_name` plus optional
-`series_id` and `chapter_id`. Core emits an `Htmlable` return as trusted markup;
-ordinary strings are escaped and displayed as text. Disabled slots produce no
-markup and do not invoke the filter.
+The filter receives what other plugins have put in the spot so far, which is an
+empty `HtmlString` for the first one, the slot name, and a context that says nothing
+about the visitor:
+
+| Key | Value |
+|---|---|
+| `route_name` | The route's name, or null |
+| `page` | `home`, `browse`, `series`, `reader`, `locked`, or `other`. Every page without a value of its own is `other`, a plugin's pages included. |
+| `mature` | Whether the page may show mature work. On a series, its chapters, and their locked pages it is the series' own rating. On the home and browse pages it is true when the site has a published mature series and the visitor may see it in the lists. On every other page it is true when the site has any mature series at all, because such a page can name one: the account page lists every series its reader has commented on. |
+| `series_id` | On a series page, in the reader, and on a locked page |
+| `chapter_id` | In the reader's own spots |
+| `after_page` | In the reader's own spots: how many pages come before this one. `0` for `reader-before`, `1` after the first page, and `page_count` for `reader-after`. |
+| `page_count` | In the reader's own spots: how many pages the chapter has |
+
+An ad after every third page, for example:
+
+```php
+Hook::addFilter('monetization.slot', function (Htmlable $content, string $slot, array $context): Htmlable {
+    if ($slot !== 'reader-between' || $context['after_page'] % 3 !== 0) {
+        return $content;
+    }
+
+    return new HtmlString('<p>Community sponsor</p>');
+});
+```
+
+A long chapter calls the filter hundreds of times, so look up what you need once
+and keep it.
+
+Core emits an `Htmlable` return as trusted markup and renders it once; ordinary
+strings are escaped and displayed as text. What you return replaces `$content`, so
+put it in your own markup to keep another plugin's ad beside yours. Return
+`$content` itself, or nothing, to leave the spot as it is. Empty content leaves no
+markup. While advertising is off, the filter is not called.
+
+If your callback throws, or the view it returns does, the error is logged, you add
+nothing to that spot, and the page and other plugins' ads are unaffected. In the
+reader you are then not asked again for the rest of that chapter's `reader-between`
+spots. A view of yours may use `@push`, but its sections are its own: it cannot
+change the page's. Core cannot undo everything, though. End every database
+transaction and output buffer that you start, never one that you did not, and set a
+short time limit on anything you fetch.
+
+`reader-before` and `reader-between` wait in a `<template>` element, and the reader
+script puts them on the page the first time vertical reading is used. Until then
+their images do not load and their scripts do not run, so somebody who reads page by
+page never loads an ad they cannot see. A script placed this way runs after the page
+has loaded: `document.write()` does nothing there, and an external script runs as if
+it were marked `async`. Use ad code made for that, which most networks call
+asynchronous.
+
+Between the header and footer, anything wider than its spot is cut off so that the
+page does not scroll sideways on a phone. Prefer ad code that adapts to its width.
+
+### Readers without ads
+
+Any plugin can declare a reader ad-free, for example a subscriber:
+
+```php
+use App\Models\User;
+
+Hook::addFilter('monetization.ad_free', function (bool $adFree, ?User $viewer): bool {
+    return $viewer !== null && my_plugin_is_subscriber($viewer);
+});
+```
+
+One `true` from any plugin is enough, and no other plugin can take it back:
+`$adFree` is always `false` when you are asked. The filter is called at most once per
+page view, before the first spot is filled. On `true`, no spot is filled and
+`monetization.slot` is not called. If a callback throws, the error is logged and the
+reader sees no ads on that page. `$viewer` is null for a visitor who is not signed
+in.
 
 Core stores no ad HTML, provider identifiers, credentials, or analytics data.
 Plugins must deliberately own any remote scripts, iframes, pixels, cookies,
@@ -979,7 +1125,7 @@ A bundled plugin is a directory under `plugins/`:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.4.3
+  FROM ghcr.io/komaengine/komaengine:1.5.0
   COPY reading-note /var/www/html/plugins/reading-note
   ```
 
@@ -1073,7 +1219,8 @@ These hooks are Community Edition extension contracts, not an entitlement or
 provider service. Community itself has no license check, payment service,
 advertisement provider, analytics store, or managed-service dependency. An
 operator-installed plugin remains responsible for every remote integration it
-adds.
+adds. [Koma Ads](koma-ads.md), a free first-party plugin in the directory, fills the
+[ad spots](#community-monetization-slots) with code its operator pastes.
 
 There is no paid edition and there are no paid add-on modules. Koma Cloud,
 planned managed hosting, is not available yet and is never required by

@@ -87,8 +87,8 @@ sign-in page shows **Forgot your password?** and readers can reset their
 password by email; in log mode the link is hidden and the reset pages answer
 404. A changed account email also sends a notice to the old address.
 
-Reset links are built from `APP_URL`, so it must be the site's real address,
-`https://` and any subdirectory included. A wrong `APP_URL` sends readers a
+Links in emails are built from `APP_URL`, so it must be the site's real address,
+`https://` and any subdirectory included. A wrong `APP_URL` sends people a
 link to the wrong place. Docker operators can also set the `MAIL_*`
 variables in their environment file instead of using the screen.
 
@@ -98,6 +98,15 @@ variables in their environment file instead of using the screen.
   verification, and restore.
 - **Update**: never unpack a new version over the running site. Follow
   [Update and rollback](shared-hosting.md#update-and-rollback).
+- **Behind a proxy or a CDN**, such as Cloudflare or an Nginx in front of Docker:
+  [name it](reverse-proxy.md), so that KomaEngine can tell your visitors apart.
+- **Work as a team**: have an editor
+  [review chapters before they are published](../team-review.md).
+- **Mark your pages**: [add your logo or a line of text](../watermark.md) to them.
+- **Earn from your site**: sell chapters with
+  [Premium Chapters](../premium-chapters.md), or show ads with
+  [Koma Ads](../koma-ads.md). Both are free plugins that you install from
+  **Plugins → Add new**.
 - **Problems**: see [Troubleshooting](troubleshooting.md).
 - **Check a download**: the [supply-chain guide](../SUPPLY_CHAIN.md) explains
   how to verify the ZIP's signature before installing.

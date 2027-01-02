@@ -109,7 +109,7 @@
                 @class([
                     'py-1',
                     'mx-2 mb-1 mt-0.5 rounded-[9px] bg-black/15' => $active,
-                    'hidden lg:invisible lg:absolute lg:left-full lg:top-0 lg:z-50 lg:ml-2 lg:block lg:w-52 lg:translate-x-1 lg:rounded-[10px] lg:border lg:border-white/10 lg:bg-ink lg:opacity-0 lg:shadow-2xl lg:transition lg:duration-150 lg:before:absolute lg:before:-left-2 lg:before:top-0 lg:before:h-full lg:before:w-2 lg:group-hover:visible lg:group-hover:translate-x-0 lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:translate-x-0 lg:group-focus-within:opacity-100' => ! $active,
+                    'hidden lg:invisible lg:absolute lg:left-full lg:top-0 lg:z-50 lg:ml-2 lg:block lg:w-52 lg:translate-x-1 lg:rounded-[10px] lg:border lg:border-white/10 lg:bg-ink lg:opacity-0 lg:shadow-2xl lg:transition lg:duration-150 lg:before:absolute lg:before:-left-[9px] lg:before:top-0 lg:before:h-full lg:before:w-[9px] lg:group-hover:visible lg:group-hover:translate-x-0 lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:translate-x-0 lg:group-focus-within:opacity-100' => ! $active,
                 ])
             >
                 @include('admin.partials.nav-children', ['children' => $visibleChildren, 'inline' => $active])

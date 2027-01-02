@@ -7,6 +7,8 @@ use App\Engine\Themes\ThemeManager;
 use App\Media\MediaStorage;
 use App\Media\Migration\MediaWriteFreeze;
 use App\Media\ReferencedMedia;
+use App\Media\Watermark\LibraryMarker;
+use App\Media\Watermark\WatermarkRun;
 use FilesystemIterator;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Database\Connection;
@@ -50,6 +52,9 @@ class SiteBackupCreator
             throw new SiteBackupException('Media changes are paused while media moves to new storage (php artisan koma:media:migrate), so the site cannot be backed up now. Finish or abort the move, then back up again. Nothing was written.');
         }
 
+        // A page changes files while it is marked, and the copy could miss one.
+        $this->refuseWhileMarking();
+
         $target = $this->validateDestination($destination);
         $secretBundle = $this->validateSecretBundle($secretBundle);
         $connection = $this->databaseConnection();
@@ -73,6 +78,8 @@ class SiteBackupCreator
                 ]);
             }
 
+            // One that started just before the site went down has not seen that.
+            $this->refuseWhileMarking();
             $manifest = $this->capture($stage, $connection, $secretBundle, $bucketMedia);
             $manifestPath = $stage.DIRECTORY_SEPARATOR.'manifest.json';
             file_put_contents(
@@ -99,6 +106,13 @@ class SiteBackupCreator
             if (! $wasAlreadyDown && $this->maintenanceMode->active()) {
                 $this->maintenanceMode->deactivate();
             }
+        }
+    }
+
+    private function refuseWhileMarking(): void
+    {
+        if (LibraryMarker::atWork()) {
+            throw new SiteBackupException(WatermarkRun::REFUSAL.' Nothing was written.');
         }
     }
 

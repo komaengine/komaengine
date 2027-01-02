@@ -43,4 +43,6 @@
             @endauth
         </div>
     @endif
+
+    <x-community-slot zone="home" />
 @endsection

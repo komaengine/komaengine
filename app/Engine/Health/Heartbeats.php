@@ -40,6 +40,21 @@ final class Heartbeats
         return $this->read(self::QUEUE_KEY);
     }
 
+    /**
+     * Whether a queue worker has finished a job queued at this time: null while
+     * one still may, as the scheduler starts one only once a minute.
+     */
+    public function answeredSince(int $queuedAt): ?bool
+    {
+        $last = $this->lastProcessedJob();
+
+        if ($last !== null && $last['at']->getTimestamp() >= $queuedAt) {
+            return true;
+        }
+
+        return now()->getTimestamp() - $queuedAt < (config('koma.queue.via_scheduler') ? 75 : 20) ? null : false;
+    }
+
     /** @param  array<string, string>  $value */
     private function write(string $key, array $value): void
     {

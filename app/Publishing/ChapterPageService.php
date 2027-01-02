@@ -2,14 +2,21 @@
 
 namespace App\Publishing;
 
+use App\Jobs\MarkLatePages;
 use App\Media\ImageProcessor;
 use App\Media\Migration\MediaWriteFreeze;
+use App\Media\Watermark\PageMarker;
+use App\Media\Watermark\Watermark;
 use App\Models\Chapter;
+use App\Models\ChapterHistoryEntry;
 use App\Models\Page;
+use App\Models\User;
 use App\Support\Facades\Hook;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -17,22 +24,33 @@ use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
+/**
+ * Changes the pages of a chapter that already exists. Each change takes `$by`,
+ * the person making it: whether they may is checked again with the chapter
+ * locked, since it may have been sent for review or published after they opened
+ * it. Null is for code that acts for nobody.
+ */
 class ChapterPageService
 {
     public function __construct(
         protected PageUploadRules $uploadRules,
         protected ImageProcessor $images,
+        protected ChapterHistory $history,
+        protected Watermark $watermark,
+        protected PageMarker $marker,
     ) {}
 
     /**
      * @param  array<int, int>  $pageIds
      * @return Collection<int, Page>
      */
-    public function reorder(Chapter $chapter, array $pageIds): Collection
+    public function reorder(Chapter $chapter, array $pageIds, ?User $by = null): Collection
     {
         $pageIds = array_values(array_map('intval', $pageIds));
 
-        $pages = DB::transaction(function () use ($chapter, $pageIds) {
+        $pages = DB::transaction(function () use ($chapter, $pageIds, $by) {
+            $this->authorizeLocked($chapter, $by);
+
             $lockedPages = Page::query()
                 ->where('chapter_id', $chapter->id)
                 ->lockForUpdate()
@@ -68,12 +86,13 @@ class ChapterPageService
             return $chapter->pages()->get();
         });
 
+        $this->recordChange($chapter);
         $this->emitSavedHooks($chapter, $pages);
 
         return $pages;
     }
 
-    public function replace(Chapter $chapter, Page $page, UploadedFile $replacement): Page
+    public function replace(Chapter $chapter, Page $page, UploadedFile $replacement, ?User $by = null): Page
     {
         app(MediaWriteFreeze::class)->assertWritable();
 
@@ -85,6 +104,7 @@ class ChapterPageService
         )->validate();
 
         $processed = $this->images->processPage($replacement);
+        $mark = $this->watermark->mark();
         $directory = "pages/{$chapter->series_id}/{$chapter->id}";
         $filename = 'page-'.$page->id.'-'.Str::uuid().'.'.$processed->extension;
         $disk = Storage::disk('media');
@@ -97,33 +117,38 @@ class ChapterPageService
             throw new RuntimeException('The replacement page could not be stored.');
         }
 
+        [$files] = $this->marker->newPages([[$storedPath, $processed->fileSize(), fn () => $processed->bytes]], $mark);
+
         try {
-            [$updatedPage, $oldPath] = DB::transaction(function () use (
+            [$updatedPage, $oldPaths] = DB::transaction(function () use (
                 $chapter,
                 $page,
-                $storedPath,
+                $files,
                 $processed,
+                $by,
             ) {
+                $this->authorizeLocked($chapter, $by);
+
                 $lockedPage = Page::query()
                     ->where('chapter_id', $chapter->id)
                     ->whereKey($page->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $oldPath = $lockedPage->image_path;
+                $oldPaths = $lockedPage->files();
 
-                $lockedPage->fill([
-                    'image_path' => $storedPath,
+                $lockedPage->forceFill([
                     'width' => $processed->width,
                     'height' => $processed->height,
-                    'file_size' => $processed->fileSize(),
+                    ...($lockedPage->clean_path === null ? [] : Page::UNMARKED),
+                    ...$files,
                 ])->save();
 
-                return [$lockedPage->fresh(), $oldPath];
+                return [$lockedPage->fresh(), $oldPaths];
             });
         } catch (Throwable $e) {
             try {
-                $disk->delete($storedPath);
+                $disk->delete(array_values(array_filter([$files['image_path'], $files['clean_path'] ?? null])));
             } catch (Throwable $cleanupError) {
                 report($cleanupError);
             }
@@ -131,7 +156,12 @@ class ChapterPageService
             throw $e;
         }
 
-        $this->deleteAfterCommit($oldPath);
+        if ($mark !== null && ! isset($files['mark'])) {
+            MarkLatePages::onceSaved([$page->id]);
+        }
+
+        $this->deleteAfterCommit($oldPaths);
+        $this->recordChange($chapter);
         $this->emitSavedHooks($chapter, new Collection([$updatedPage]));
 
         return $updatedPage;
@@ -140,13 +170,15 @@ class ChapterPageService
     /**
      * @return Collection<int, Page>
      */
-    public function delete(Chapter $chapter, Page $page): Collection
+    public function delete(Chapter $chapter, Page $page, ?User $by = null): Collection
     {
         app(MediaWriteFreeze::class)->assertWritable();
 
         $this->assertBelongsToChapter($chapter, $page);
 
-        [$deletedPage, $remainingPages] = DB::transaction(function () use ($chapter, $page) {
+        [$deletedPage, $remainingPages] = DB::transaction(function () use ($chapter, $page, $by) {
+            $this->authorizeLocked($chapter, $by);
+
             $lockedPages = Page::query()
                 ->where('chapter_id', $chapter->id)
                 ->lockForUpdate()
@@ -179,7 +211,8 @@ class ChapterPageService
             return [$deletedPage, $chapter->pages()->get()];
         });
 
-        $this->deleteAfterCommit($deletedPage->image_path);
+        $this->deleteAfterCommit($deletedPage->files());
+        $this->recordChange($chapter);
         $this->emitAction('page.deleted', $deletedPage);
         $this->emitSavedHooks($chapter, $remainingPages);
 
@@ -212,6 +245,17 @@ class ChapterPageService
         }
     }
 
+    /** A submission or an approval takes the same row, so neither can slip in before the commit. */
+    protected function authorizeLocked(Chapter $chapter, ?User $by): void
+    {
+        if ($by !== null) {
+            Gate::forUser($by)->authorize(
+                'change',
+                Chapter::query()->whereKey($chapter->getKey())->lockForUpdate()->firstOrFail(),
+            );
+        }
+    }
+
     protected function assertBelongsToChapter(Chapter $chapter, Page $page): void
     {
         if ((int) $page->chapter_id !== (int) $chapter->id) {
@@ -219,14 +263,27 @@ class ChapterPageService
         }
     }
 
-    protected function deleteAfterCommit(string $path): void
+    /** The change is already saved, so a failure here is reported, not thrown. */
+    protected function recordChange(Chapter $chapter): void
     {
         try {
-            if (! Storage::disk('media')->delete($path)) {
-                report(new RuntimeException("The old page file could not be removed: {$path}"));
-            }
+            $this->history->record($chapter, ChapterHistoryEntry::PAGES_CHANGED, Auth::user());
         } catch (Throwable $e) {
             report($e);
+        }
+    }
+
+    /** @param  list<string>  $paths */
+    protected function deleteAfterCommit(array $paths): void
+    {
+        foreach ($paths as $path) {
+            try {
+                if (! Storage::disk('media')->delete($path)) {
+                    report(new RuntimeException("The old page file could not be removed: {$path}"));
+                }
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
     }
 

@@ -11,10 +11,10 @@ a download and how the release is produced.
 
 You need [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
 3.0 or newer. Every release is signed by the release workflow running for its
-own tag, so for version `1.4.3`:
+own tag, so for version `1.5.0`:
 
 ```bash
-IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.4.3
+IDENTITY=https://github.com/komaengine/komaengine/.github/workflows/release.yml@refs/tags/v1.5.0
 ISSUER=https://token.actions.githubusercontent.com
 ```
 
@@ -23,7 +23,7 @@ the release notes when you can, so that what you verify is exactly what you
 pull:
 
 ```bash
-cosign verify ghcr.io/komaengine/komaengine:1.4.3 \
+cosign verify ghcr.io/komaengine/komaengine:1.5.0 \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
 ```
 
@@ -192,6 +192,13 @@ with the one-click updater's own extractor and core package limits, and has
 the packaged SDK build a signed S3 request without sending it. The test image
 installs the whole SDK.
 
+From 1.5.0 the ZIP and the image include one font, which PHP uses to draw a
+text watermark. Browsers never load it.
+
+| File | Licence | Source |
+|---|---|---|
+| `resources/fonts/NotoSans-Bold.ttf`, unchanged | SIL Open Font License 1.1, in `NotoSans-LICENSE.txt` beside it | `notofonts/notofonts.github.io` at commit `28b15b4b43b7bed62b5cf6e6b0b5ff5846270535`, SHA-256 `87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9` |
+
 ## Updating a pin
 
 1. Select a specific upstream patch version from the publisher's official
@@ -358,7 +365,8 @@ scripts/release/package-extension.sh --source-ref FULL_COMMIT \
   --path extensions/plugins/premium-chapters --output /safe/output/packages
 ```
 
-It checks the manifest (the slug matches the folder, `version` is `x.y.z`,
+The same command with `--path extensions/plugins/koma-ads` builds Koma Ads. It checks the
+manifest (the slug matches the folder, `version` is `x.y.z`,
 `requires.koma` is present, and a plugin's `entry` exists) and the contents:
 no `.env` file, no
 string shaped like a live Stripe key or webhook secret anywhere or like a test
@@ -452,8 +460,8 @@ never take other bytes under its name, so a fixed package is published as a
 new version, with a new directory entry and index.
 
 `tests/Release/release-tooling-smoke.sh` runs all of this against a throwaway
-repository and key: both packages, the index, and the manifest twice each with
-identical bytes, the refusals, signing, and verification with the
+repository and key, and packages Premium Chapters and Koma Ads from this one: the
+packages, the index, and the manifest twice each with identical bytes, the refusals, signing, and verification with the
 application's own checker.
 
 ## Retention

@@ -26,11 +26,11 @@ use KomaEngine\PremiumChapters\Http\WebhookController;
 /**
  * Premium Chapters: paid chapters, sold one at a time or all together by a
  * site subscription, through the site's own Stripe account with Stripe
- * Checkout. Staff set prices and the plan under System → Premium Chapters;
- * readers buy or subscribe from the locked page and find their unlocks
- * under Purchases on their account page and on My purchases. Refunds and disputes lock a purchase again, and an
- * hourly reconcile repairs anything a webhook missed. Built only on
- * KomaEngine's public plugin seams.
+ * Checkout. Staff set prices and the plan under Series & Chapters → Premium
+ * Chapters; readers buy or subscribe from the locked page and find their
+ * unlocks under Purchases on their account page and on My purchases. Refunds
+ * and disputes lock a purchase again, and an hourly reconcile repairs anything
+ * a webhook missed. Built only on KomaEngine's public plugin seams.
  */
 class PremiumChaptersPlugin implements Plugin
 {
@@ -55,7 +55,7 @@ class PremiumChaptersPlugin implements Plugin
         $settings = $context->adminPage('settings', 'settings', SettingsPage::class, $manage, 'Premium Chapters settings');
 
         Hook::addFilter('admin.menu', function (array $menu) use ($manage, $sales, $pricing, $settings): array {
-            $menu['system'][] = [
+            $item = [
                 'route' => $sales,
                 'label' => 'Premium Chapters',
                 'can' => $manage,
@@ -67,8 +67,22 @@ class PremiumChaptersPlugin implements Plugin
                 ],
             ];
 
+            // Before 1.5.0 an item inside a section could not have links of its own.
+            if (! self::runsOn('1.5.0')) {
+                $menu['system'][] = $item;
+
+                return $menu;
+            }
+
+            // KomaEngine adds the children of every entry for its section, so this
+            // holds even when another plugin returned the menu without the section.
+            $menu['primary'][] = ['route' => 'admin.series.index', 'children' => [$item]];
+
             return $menu;
         });
+
+        // Not asked before 1.5.0.
+        Hook::addFilter('monetization.ad_free', fn (bool $adFree, ?User $viewer): bool => $adFree || AdFree::for($viewer));
 
         // Series early access fixes each chapter's free date when it is published.
         Hook::addAction('chapter.published', fn (Chapter $chapter) => EarlyAccess::fix($chapter));
@@ -152,6 +166,12 @@ class PremiumChaptersPlugin implements Plugin
     public function boot(): void
     {
         //
+    }
+
+    /** Whether this KomaEngine is the given version, a candidate for it, or later. This plugin also runs on earlier ones. */
+    public static function runsOn(string $version): bool
+    {
+        return version_compare(explode('-', (string) config('koma.version'))[0], $version, '>=');
     }
 
     /** The endpoint to enter in Stripe → Developers → Webhooks. */

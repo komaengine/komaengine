@@ -77,6 +77,10 @@ final class Paywall
             default => 'This chapter is paid and not on sale right now.',
         };
 
+        if ($plan !== null && ! $owesSubscription && AdFree::isWorthSaying()) {
+            $message .= ' Subscribers see no ads.';
+        }
+
         return $offer['free_from'] === null
             ? $message
             : $message.' It is free for everyone from '.$offer['free_from']->format('j M Y').'.';

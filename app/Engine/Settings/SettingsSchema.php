@@ -2,6 +2,9 @@
 
 namespace App\Engine\Settings;
 
+use App\Media\Watermark\Mark;
+use App\Media\Watermark\Watermark;
+
 /**
  * Single source of truth for admin-editable settings.
  *
@@ -161,6 +164,12 @@ final class SettingsSchema
                 'options' => ['draft' => 'Draft', 'published' => 'Published'],
                 'rules' => ['required', 'in:draft,published'],
             ],
+            'review_before_publish' => [
+                'tab' => 'publishing', 'section' => 'Review', 'type' => 'toggle',
+                'label' => 'Review before publish',
+                'help' => 'Chapters from people who can upload but not edit series wait until an editor approves them, whether they come from the upload page or the upload API. Editors and administrators still publish directly.',
+                'default' => false, 'rules' => ['boolean'],
+            ],
 
             // ---- Reading ----
             'front_page' => [
@@ -303,6 +312,12 @@ final class SettingsSchema
                 'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
                 'label' => 'Reported comments', 'default' => false, 'rules' => ['boolean'],
             ],
+            'notify_chapter_submitted' => [
+                'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
+                'label' => 'Chapters waiting for review',
+                'help' => 'One message for each chapter an uploader submits. Only sites that review chapters before publishing have these.',
+                'default' => false, 'rules' => ['boolean'],
+            ],
             'notify_new_user' => [
                 'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
                 'label' => 'New registrations',
@@ -319,6 +334,12 @@ final class SettingsSchema
                 'tab' => 'mail', 'section' => 'Notify the administration email about', 'type' => 'toggle',
                 'label' => 'One-click updates that finish or roll back',
                 'help' => 'An update runs from cron, a minute at a time, so it can end while nobody is watching.',
+                'default' => false, 'rules' => ['boolean'],
+            ],
+            'notify_uploader_reviewed' => [
+                'tab' => 'mail', 'section' => 'Notify uploaders about', 'type' => 'toggle',
+                'label' => 'Approved and returned chapters',
+                'help' => 'Goes to the email address of the person who uploaded the chapter, with the editor\'s note when it was returned. Needs SMTP or sendmail under Delivery, and a From address.',
                 'default' => false, 'rules' => ['boolean'],
             ],
 
@@ -350,7 +371,7 @@ final class SettingsSchema
             'community_ads_enabled' => [
                 'tab' => 'monetization', 'section' => 'Advertising', 'type' => 'toggle',
                 'label' => 'Enable Community advertising',
-                'help' => 'Allows enabled plugins to render the documented Community header and footer slots. Core does not load ads, tracking, or payment services.',
+                'help' => 'Lets enabled plugins fill the ad spots: the header and footer, the home, browse, and series pages, and the reader. KomaEngine itself stores no ad code and loads no ads, tracking, or payment services.',
                 'default' => false, 'rules' => ['boolean'],
             ],
 
@@ -468,6 +489,43 @@ final class SettingsSchema
                 'tab' => 'media', 'section' => 'Storage', 'panel' => 'cdn', 'type' => 'url',
                 'label' => 'CDN address', 'default' => '',
                 'rules' => ['nullable', 'string', 'max:300'],
+            ],
+
+            // The mark drawn on new pages (docs/watermark.md). The Watermark
+            // panel renders these; its logo is stored by WatermarkLogo.
+            Watermark::KIND => [
+                'tab' => 'media', 'section' => 'Watermark', 'panel' => 'watermark', 'type' => 'select',
+                'label' => 'Watermark', 'default' => Watermark::OFF,
+                'options' => [Watermark::OFF => 'Off', Mark::LOGO => 'Logo', Mark::TEXT => 'Text'],
+                'rules' => ['required', 'in:off,logo,text'],
+            ],
+            Watermark::TEXT => [
+                'tab' => 'media', 'section' => 'Watermark', 'panel' => 'watermark', 'type' => 'text',
+                'label' => 'Watermark text', 'default' => '',
+                'depends' => [Watermark::KIND => [Mark::TEXT]],
+                'rules' => ['nullable', 'string', 'max:'.Mark::MAX_TEXT],
+            ],
+            Watermark::POSITION => [
+                'tab' => 'media', 'section' => 'Watermark', 'panel' => 'watermark', 'type' => 'select',
+                'label' => 'Position', 'default' => Mark::DEFAULT_POSITION,
+                'options' => [
+                    'bottom-right' => 'Bottom right', 'bottom-center' => 'Bottom center', 'bottom-left' => 'Bottom left',
+                    'top-right' => 'Top right', 'top-left' => 'Top left', 'center' => 'Center',
+                ],
+                'depends' => [Watermark::KIND => [Mark::LOGO, Mark::TEXT]],
+                'rules' => ['required', 'in:'.implode(',', Mark::POSITIONS)],
+            ],
+            Watermark::SIZE => [
+                'tab' => 'media', 'section' => 'Watermark', 'panel' => 'watermark', 'type' => 'number',
+                'label' => 'Watermark size', 'default' => Mark::DEFAULT_SIZE,
+                'depends' => [Watermark::KIND => [Mark::LOGO, Mark::TEXT]],
+                'rules' => ['required', 'integer', 'min:'.Mark::MIN_SIZE, 'max:'.Mark::MAX_SIZE],
+            ],
+            Watermark::OPACITY => [
+                'tab' => 'media', 'section' => 'Watermark', 'panel' => 'watermark', 'type' => 'number',
+                'label' => 'Watermark opacity', 'default' => Mark::DEFAULT_OPACITY,
+                'depends' => [Watermark::KIND => [Mark::LOGO, Mark::TEXT]],
+                'rules' => ['required', 'integer', 'min:'.Mark::MIN_OPACITY, 'max:100'],
             ],
 
             // ---- Permalinks ----

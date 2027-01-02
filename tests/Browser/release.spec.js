@@ -325,6 +325,133 @@ test('the public home page passes the quality checks in every built-in theme', a
     }
 });
 
+async function setAdvertising(page, on) {
+    await page.context().clearCookies();
+    await login(page);
+    await page.goto('/admin/settings/monetization');
+    await page.locator('input[wire\\:model="values.community_ads_enabled"]').setChecked(on);
+    await page.getByRole('button', { name: 'Save monetization settings' }).click();
+    await expect(page.getByRole('status')).toContainText('Monetization settings saved.');
+}
+
+// What a reader sees in the stage, from top to bottom.
+const readerStage = (page) => page.locator('#readerStage').evaluate((stage) => [...stage.children]
+    .filter((child) => child.getClientRects().length > 0)
+    .map((child) => child.dataset.communitySlot ?? (child.dataset.index ? `page ${child.dataset.index}` : 'end')));
+
+test('ad spots fill every built-in theme and leave the reader working', async ({ page }, testInfo) => {
+    const runtimeFailures = observeRuntime(page);
+    const series = `/series/qa-matrix-${testInfo.project.name}`;
+    const spot = (name) => page.locator(`[data-community-slot="${name}"]`);
+    const counter = page.locator('#rCounter');
+
+    await setAdvertising(page, true);
+
+    for (const theme of builtInThemes) {
+        await page.context().clearCookies();
+        await login(page);
+        await activateTheme(page, theme.name);
+        await page.context().clearCookies();
+
+        for (const [name, path] of [['home', '/'], ['browse', '/browse'], ['series', series]]) {
+            await page.goto(path);
+            await expect(spot(name)).toBeVisible();
+            await expect(page.locator('[data-community-slot]')).toHaveCount(3);
+            await assertPageQuality(page, testInfo, runtimeFailures, `${theme.slug}-${name}-ads`);
+        }
+
+        // Paged: the ad code calls itself a page, and only the chapter's own three count.
+        await page.goto(`${series}/chapter/1`);
+        await page.evaluate(() => localStorage.clear());
+        await page.reload();
+        await expect(counter).toHaveText('1 / 3');
+        expect(await readerStage(page)).toEqual(['page 0']);
+        await page.keyboard.press('ArrowLeft');
+        await expect(counter).toHaveText('2 / 3');
+        await expect(spot('reader-before')).toHaveCount(0);
+        await expect(spot('reader-between')).toHaveCount(0);
+        expect(await page.evaluate(() => window.qaAds)).toEqual(['reader-after']);
+        // The pages after the first are fetched ahead, as without ads.
+        await expect(page.locator('#readerStage .page[data-index] img[src]')).toHaveCount(3);
+        await assertPageQuality(page, testInfo, runtimeFailures, `${theme.slug}-reader-paged-ads`);
+
+        // The spot above the discussion, and the discussion, are not under the page-turn zones.
+        for (const target of [spot('reader-after').locator('.page'), page.locator('#comments-title')]) {
+            await target.scrollIntoViewIfNeeded();
+            await target.click({ trial: true });
+        }
+
+        // Vertical: the spots between pages appear once, where they belong.
+        await page.getByRole('button', { name: 'Read as a vertical webtoon' }).click();
+        const filled = ['reader-before', 'page 0', 'reader-between', 'page 1', 'reader-between', 'page 2', 'end'];
+        expect(await readerStage(page)).toEqual(filled);
+        await expect(spot('reader-between').first()).toContainText('1/3');
+        await expect(spot('reader-between').last()).toContainText('2/3');
+        expect(await page.evaluate(() => window.qaAds)).toEqual(['reader-after', 'reader-before', 'reader-between', 'reader-between']);
+        await assertPageQuality(page, testInfo, runtimeFailures, `${theme.slug}-reader-vertical-ads`);
+
+        // Back to pages and forth again: page two is still the current one, and no spot is added twice.
+        await page.locator('.page[data-index="1"]').evaluate((element) => element.scrollIntoView({ block: 'center' }));
+        // The bar hides while a reader scrolls down and returns when they scroll up.
+        await page.waitForTimeout(200);
+        await page.evaluate(() => window.scrollBy(0, -40));
+        await page.getByRole('button', { name: 'Read pages left to right' }).click();
+        await expect(counter).toHaveText('2 / 3');
+        expect(await readerStage(page)).toEqual(['page 1']);
+        await page.keyboard.press('ArrowRight');
+        await expect(counter).toHaveText('3 / 3');
+        await page.getByRole('button', { name: 'Read as a vertical webtoon' }).click();
+        expect(await readerStage(page)).toEqual(filled);
+        // Ad code that writes to a loaded document would have replaced all of it.
+        await expect(page.locator('[data-written]')).toHaveCount(1);
+
+        // A reader script from before there were spots leaves the ones between pages out.
+        await page.route(/theme-assets\/reader\.js/, async (route) => {
+            const response = await route.fetch();
+            const script = (await response.text()).replace('placeSpots();', '').replace('.page[data-index]', '.page');
+            await route.fulfill({ response, body: script, headers: { ...response.headers(), 'cache-control': 'no-store' } });
+        });
+        await page.goto(`${series}/chapter/1`);
+        await expect(page.locator('#rModes button[aria-pressed="true"]')).toHaveAttribute('data-mode', 'vertical');
+        expect(await readerStage(page)).toEqual(['page 0', 'page 1', 'page 2', 'end']);
+        await page.getByRole('button', { name: 'Read pages right to left' }).click();
+        await expect(counter).toHaveText(/^\d \/ 3$/);
+        await page.unroute(/theme-assets\/reader\.js/);
+    }
+
+    // For a signed-in reader the mode is applied a second time once it is saved.
+    await login(page);
+    await page.goto(`${series}/chapter/1`);
+    const before = page.locator('#rModes button[aria-pressed="true"]');
+    const mode = await before.getAttribute('data-mode');
+    for (const [next, stage] of [
+        ['vertical', ['reader-before', 'page 0', 'reader-between', 'page 1', 'reader-between', 'page 2', 'end']],
+        [mode, ['page 0']],
+    ]) {
+        await page.locator(`#rModes button[data-mode="${next}"]`).click();
+        await expect(page.locator('#rPreferenceStatus')).toHaveText('Reader mode saved to your account.');
+        expect(await readerStage(page)).toEqual(stage);
+        await page.goto(`${series}/chapter/1`);
+    }
+
+    // The fixture plugin declares this member ad-free.
+    await page.context().clearCookies();
+    await page.goto('/login');
+    await page.locator('input[type="email"]').fill('member@koma.test');
+    await page.locator('input[type="password"]').fill('password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).not.toHaveURL(/\/login/);
+    for (const path of ['/', series, `${series}/chapter/1`]) {
+        await page.goto(path);
+        await expect(page.locator('[data-community-slot], template[data-after-page]')).toHaveCount(0);
+    }
+
+    await setAdvertising(page, false);
+    await page.goto('/');
+    await expect(page.locator('[data-community-slot]')).toHaveCount(0);
+    expect(runtimeFailures).toEqual([]);
+});
+
 test('the system health page reports the Docker stack as healthy', async ({ page }, testInfo) => {
     const runtimeFailures = observeRuntime(page);
 

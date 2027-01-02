@@ -11,9 +11,11 @@ use Illuminate\Support\Str;
  */
 class FailingWritesDisk extends FilesystemAdapter
 {
-    private string $failingPrefix = '';
+    /** @var string|list<string> */
+    private string|array $failingPrefix = '';
 
-    public static function wrap(FilesystemAdapter $disk, string $prefix): self
+    /** @param  string|list<string>  $prefix */
+    public static function wrap(FilesystemAdapter $disk, string|array $prefix): self
     {
         $failing = new self($disk->getDriver(), $disk->getAdapter(), $disk->getConfig());
         $failing->failingPrefix = $prefix;

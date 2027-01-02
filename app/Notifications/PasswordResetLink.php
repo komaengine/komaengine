@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Support\Koma;
+use App\Support\MailText;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Notifications\Messages\MailMessage;
 
@@ -29,19 +30,9 @@ class PasswordResetLink extends ResetPassword
 
     protected function resetUrl($notifiable): string
     {
-        $path = route('password.reset', [
+        return MailText::url('password.reset', [
             'token' => $this->token,
             'email' => $notifiable->getEmailForPasswordReset(),
-        ], false);
-
-        // `route(…, false)` keeps the request's base path, which `APP_URL`
-        // already carries on a site installed in a subdirectory.
-        $base = rtrim((string) config('app.url'), '/');
-        $basePath = (string) parse_url($base, PHP_URL_PATH);
-        if ($basePath !== '' && str_starts_with($path, $basePath.'/')) {
-            $path = substr($path, strlen($basePath));
-        }
-
-        return $base.$path;
+        ]);
     }
 }

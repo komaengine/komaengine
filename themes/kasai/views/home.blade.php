@@ -96,4 +96,6 @@
             @endif
         </aside>
     </div>
+
+    <x-community-slot zone="home" />
 @endsection

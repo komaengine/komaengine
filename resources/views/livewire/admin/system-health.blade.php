@@ -240,6 +240,7 @@
     </section>
 
     <div class="grid gap-4 md:grid-cols-2">
+        <div class="flex flex-col gap-4">
         <section class="{{ $section }}" data-testid="health-disk">
             <h2 class="font-display text-base font-extrabold">Disk space</h2>
             @if ($disk)
@@ -254,6 +255,57 @@
                 <p class="mt-3 text-[13px] text-muted">This host does not report disk space to PHP.</p>
             @endif
         </section>
+
+        <section class="{{ $section }}" data-testid="health-watermark">
+            <h2 class="font-display text-base font-extrabold">Watermark</h2>
+            <p class="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
+                <span>
+                    @if (! $watermark['on'])
+                        Off. New pages are not marked.
+                    @elseif ($watermark['kind'])
+                        On. New pages are marked with a {{ $watermark['kind'] === 'text' ? 'line of text' : 'logo' }}.
+                    @else
+                        On, but new pages are not marked.
+                    @endif
+                </span>
+                @if ($watermark['problem'])
+                    <span class="{{ $badPill }}">Needs attention</span>
+                @elseif ($watermark['on'] && ! $watermark['unchecked'])
+                    <span class="{{ $okPill }}">OK</span>
+                @endif
+            </p>
+            <p class="mt-1.5 text-[12.5px] leading-5 text-muted">
+                {{ $watermark['problem'] ?? ($watermark['unchecked'] ? 'Its logo could not be checked, because media storage cannot be reached.' : $watermark['can']) }}
+                <a href="{{ route('admin.settings', ['tab' => 'media']) }}" class="font-bold text-[#8a2f25] underline">Settings → Media &amp; Storage</a>
+            </p>
+        </section>
+
+        <section class="{{ $section }}" data-testid="health-visitor-address" data-state="{{ $visit['state'] }}">
+            <h2 class="font-display text-base font-extrabold">Visitor addresses</h2>
+            <p class="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
+                <span>KomaEngine sees your address as <span class="break-all font-mono font-semibold">{{ $visit['visitor'] }}</span>.</span>
+                @if (in_array($visit['state'], ['unnamed', 'silent'], true))
+                    <span class="{{ $badPill }}">Check this</span>
+                @endif
+            </p>
+            <p class="mt-1.5 text-[12.5px] leading-5 text-muted">
+                @switch ($visit['state'])
+                    @case ('named')
+                        Your proxy at <span class="break-all font-mono">{{ $visit['sender'] }}</span> passed it on. If it is not your own address, another proxy on the way is missing from <code class="font-mono">TRUSTED_PROXIES</code>.
+                        @break
+                    @case ('silent')
+                        That is a proxy named in <code class="font-mono">TRUSTED_PROXIES</code>, and it did not pass your address on, so all visitors count as one. Set it to send <code class="font-mono">X-Forwarded-For</code>.
+                        @break
+                    @case ('unnamed')
+                        That looks like a proxy or a CDN, because it passed on another address. All visitors who come through it count as one, so one visitor's wrong passwords can keep the others out. If it is yours, name it in <code class="font-mono">TRUSTED_PROXIES</code>.
+                        @break
+                    @default
+                        If that is not your own address, a proxy or a CDN stands in front of the site and needs to be named.
+                @endswitch
+                <a href="{{ $docsUrl }}/install/reverse-proxy.md" target="_blank" rel="noopener noreferrer" class="font-bold text-[#8a2f25] underline">A proxy or CDN in front of your site</a>
+            </p>
+        </section>
+        </div>
 
         <section class="{{ $section }}" data-testid="health-release">
             <h2 class="font-display text-base font-extrabold">Release</h2>

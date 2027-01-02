@@ -80,7 +80,7 @@ test('a site that meets every condition can update itself', function () {
         ->and(failingKeys($result))->toBe([])
         ->and(collect($result['checks'])->pluck('key')->all())->toBe([
             'self_update', 'runtime', 'official', 'cron', 'scheduler', 'same_user', 'writable',
-            'same_filesystem', 'package_files', 'opcache', 'extensions', 'database', 'disk', 'imports',
+            'same_filesystem', 'package_files', 'opcache', 'extensions', 'database', 'disk', 'imports', 'watermark',
         ])
         ->and(collect($result['checks'])->every(fn ($check) => $check['fix'] === null))->toBeTrue();
 });

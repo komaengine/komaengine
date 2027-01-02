@@ -12,6 +12,7 @@
         </nav>
         @if ($series->isNotEmpty())
             <div class="catalog-grid">@foreach ($series as $item)@include('theme::partials.series-card', ['series' => $item])@endforeach</div>
+            <x-community-slot zone="browse" />
             <div class="pagination-shell">{{ $series->links('theme::pagination') }}</div>
         @else
             <div class="empty-state catalog-empty"><span aria-hidden="true">⌕</span><strong>No matching series.</strong><p>Try clearing a filter or searching for another title, author, or artist.</p><a class="theme-button accent" href="{{ route('browse') }}">Reset catalog</a></div>

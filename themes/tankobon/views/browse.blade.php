@@ -27,6 +27,7 @@
                 @include('theme::partials.series-card', ['series' => $item])
             @endforeach
         </div>
+        <x-community-slot zone="browse" />
         @if ($series->hasPages())
             <div class="browse-pager">{{ $series->links('theme::pagination') }}</div>
         @endif

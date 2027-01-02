@@ -2,8 +2,8 @@
 
 # Release tooling for one-click updates and the directory: package a fixture
 # plugin and theme from an exact commit of a throwaway repository, and the real
-# Premium Chapters from this repository's commit (clean, reproducible, within
-# the extractor's limits), write the
+# Premium Chapters and Koma Ads from KOMA_TEST_SOURCE_COMMIT (default HEAD) of
+# this one (clean, reproducible, within the extractor's limits), write the
 # update manifest and the directory index, each twice (the bytes must match),
 # check what each script refuses, sign both documents with a throwaway key,
 # and verify them with the application's own SignedDocument and unpack every
@@ -119,23 +119,36 @@ variant 'vendor/ without composer.lock' 'mkdir vendor && printf "<?php\n" > vend
 variant 'vendor/ that does not match composer.lock' 'mkdir -p vendor/composer && printf "{\"packages\": [{\"name\": \"acme/lib\", \"version\": \"1.0.0\"}]}\n" > composer.lock && printf "{\"packages\": [], \"dev\": false, \"dev-package-names\": []}\n" > vendor/composer/installed.json'
 variant 'vendor/ with development packages' 'mkdir -p vendor/composer && printf "{\"packages\": []}\n" > composer.lock && printf "{\"packages\": [], \"dev\": true, \"dev-package-names\": []}\n" > vendor/composer/installed.json'
 
-step 'Package the real Premium Chapters from this commit, twice'
-SOURCE_REF="$(git -C "$ROOT" rev-parse HEAD)"
+step 'Package the real Premium Chapters and Koma Ads from this commit, twice'
+SOURCE_REF="$(git -C "$ROOT" rev-parse "${KOMA_TEST_SOURCE_COMMIT:-HEAD}^{commit}")"
 for run in 1 2; do
-    "$RELEASE/package-extension.sh" --source-ref "$SOURCE_REF" --path extensions/plugins/premium-chapters \
-        --output "$TMP/packages-$run" | tee -a "$TMP/packages-$run.log"
+    for slug in premium-chapters koma-ads; do
+        "$RELEASE/package-extension.sh" --source-ref "$SOURCE_REF" --path "extensions/plugins/$slug" \
+            --output "$TMP/packages-$run" | tee -a "$TMP/packages-$run.log"
+    done
 done
-PREMIUM_VERSION="$(git -C "$ROOT" show "$SOURCE_REF:extensions/plugins/premium-chapters/plugin.json" \
-    | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
-PREMIUM="$TMP/packages-1/premium-chapters-$PREMIUM_VERSION.zip"
-same "$PREMIUM" "$TMP/packages-2/premium-chapters-$PREMIUM_VERSION.zip" 'Premium Chapters packages'
-unzip -Z1 "$PREMIUM" > "$TMP/premium-entries"
-! grep -q '^premium-chapters/tests/' "$TMP/premium-entries" || die 'the Premium Chapters package ships its tests'
-for want in plugin.json premium-chapters.php LICENSE README.md composer.lock vendor/autoload.php \
-    vendor/composer/installed.json vendor/stripe/stripe-php/CHANGELOG.md vendor/stripe/stripe-php/LICENSE; do
-    grep -qx "premium-chapters/$want" "$TMP/premium-entries" || die "the Premium Chapters package lacks $want"
-done
-ok "Premium Chapters package: $(grep -c . "$TMP/premium-entries") entries, $(wc -c < "$PREMIUM" | tr -d ' ') bytes, no tests/, Stripe's changelog and licence kept"
+# check_package SLUG LABEL FILE...: the same bytes twice, no tests, and every FILE inside.
+check_package() {
+    local slug="$1" label="$2" version package want
+    shift 2
+    version="$(git -C "$ROOT" show "$SOURCE_REF:extensions/plugins/$slug/plugin.json" \
+        | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["version"])')"
+    package="$TMP/packages-1/$slug-$version.zip"
+    same "$package" "$TMP/packages-2/$slug-$version.zip" "$label packages"
+    unzip -Z1 "$package" > "$TMP/$slug-entries"
+    ! grep -q "^$slug/tests/" "$TMP/$slug-entries" || die "the $label package ships its tests"
+    for want in plugin.json "$slug.php" LICENSE README.md "$@"; do
+        grep -qx "$slug/$want" "$TMP/$slug-entries" || die "the $label package lacks $want"
+    done
+    ok "$label $version package: $(grep -c . "$TMP/$slug-entries") entries, $(wc -c < "$package" | tr -d ' ') bytes, no tests/"
+    PACKAGE_VERSION="$version"
+}
+check_package premium-chapters 'Premium Chapters' composer.lock vendor/autoload.php vendor/composer/installed.json \
+    vendor/stripe/stripe-php/CHANGELOG.md vendor/stripe/stripe-php/LICENSE
+PREMIUM_VERSION="$PACKAGE_VERSION"
+check_package koma-ads 'Koma Ads'
+ADS_VERSION="$PACKAGE_VERSION"
+! grep -q '^koma-ads/vendor/' "$TMP/koma-ads-entries" || die 'the Koma Ads package brings a vendor folder'
 
 step 'Write the directory index twice'
 GENERATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -144,7 +157,8 @@ cat > "$TMP/directory.json" <<JSON
     "packages": [
         {"type": "theme", "slug": "aozora", "version": "1.0.0", "homepage": "https://komaengine.com/themes/"},
         {"type": "plugin", "slug": "margin-note", "version": "1.0.0", "homepage": "https://komaengine.com/features/"},
-        {"type": "plugin", "slug": "premium-chapters", "version": "$PREMIUM_VERSION", "homepage": "https://komaengine.com/features/"}
+        {"type": "plugin", "slug": "premium-chapters", "version": "$PREMIUM_VERSION", "homepage": "https://komaengine.com/features/"},
+        {"type": "plugin", "slug": "koma-ads", "version": "$ADS_VERSION", "homepage": "https://komaengine.com/features/"}
     ]
 }
 JSON
@@ -154,15 +168,17 @@ for run in 1 2; do
 done
 same "$TMP/index-1.json" "$TMP/index-2.json" 'directory indexes'
 expect_json "$TMP/index-1.json" "d['schema']" koma-directory-v1
-expect_json "$TMP/index-1.json" "[p['type'] + ':' + p['slug'] for p in d['packages']]" "['plugin:margin-note', 'plugin:premium-chapters', 'theme:aozora']"
-expect_json "$TMP/index-1.json" "d['packages'][0]['zip_url']" https://komaengine.com/downloads/margin-note-1.0.0.zip
-expect_json "$TMP/index-1.json" "d['packages'][0]['sha256']" "$(shasum -a 256 "$TMP/packages-1/margin-note-1.0.0.zip" | cut -c1-64)"
-expect_json "$TMP/index-1.json" "list(d['packages'][0])" \
+expect_json "$TMP/index-1.json" "[p['type'] + ':' + p['slug'] for p in d['packages']]" "['plugin:koma-ads', 'plugin:margin-note', 'plugin:premium-chapters', 'theme:aozora']"
+expect_json "$TMP/index-1.json" "d['packages'][1]['zip_url']" https://komaengine.com/downloads/margin-note-1.0.0.zip
+expect_json "$TMP/index-1.json" "d['packages'][1]['sha256']" "$(shasum -a 256 "$TMP/packages-1/margin-note-1.0.0.zip" | cut -c1-64)"
+expect_json "$TMP/index-1.json" "list(d['packages'][1])" \
     "['type', 'slug', 'name', 'version', 'description', 'author', 'requires', 'zip_url', 'sha256', 'bytes', 'homepage']"
-expect_json "$TMP/index-1.json" "d['packages'][0]['requires']" "{'koma': '0.1.0', 'php': '8.2.0'}"
+expect_json "$TMP/index-1.json" "d['packages'][1]['requires']" "{'koma': '0.1.0', 'php': '8.2.0'}"
 expect_json "$TMP/index-1.json" "d['generated_at'] == '$GENERATED'" True
 expect_json "$TMP/index-1.json" "[(p['name'], p['version'], p['requires']) for p in d['packages'] if p['slug'] == 'premium-chapters']" \
     "[('Premium Chapters', '$PREMIUM_VERSION', {'koma': '1.3.0', 'php': '8.3.0'})]"
+expect_json "$TMP/index-1.json" "[(p['name'], p['version'], p['requires']) for p in d['packages'] if p['slug'] == 'koma-ads']" \
+    "[('Koma Ads', '$ADS_VERSION', {'koma': '1.5.0', 'php': '8.3.0'})]"
 
 printf '{"packages": [{"type": "plugin", "slug": "margin-note", "version": "2.0.0", "homepage": "https://komaengine.com/"}]}\n' > "$TMP/missing.json"
 refuses 'a listed package that was not built' "$RELEASE/write-directory-index.sh" --source "$TMP/missing.json" \
@@ -177,7 +193,7 @@ refuses 'a plugin listed as a theme' "$RELEASE/write-directory-index.sh" --sourc
 "$RELEASE/write-directory-index.sh" --source "$ROOT/website/data/directory.json" --packages "$TMP/packages-1" \
     --serial 1 --generated-at "$GENERATED" --output "$TMP/site-index.json"
 expect_json "$TMP/site-index.json" "[(p['type'], p['slug'], p['version'], p['homepage']) for p in d['packages']]" \
-    "[('plugin', 'premium-chapters', '$PREMIUM_VERSION', 'https://github.com/komaengine/komaengine/blob/main/docs/premium-chapters.md')]"
+    "[('plugin', 'koma-ads', '$ADS_VERSION', 'https://github.com/komaengine/komaengine/blob/main/docs/koma-ads.md'), ('plugin', 'premium-chapters', '$PREMIUM_VERSION', 'https://github.com/komaengine/komaengine/blob/main/docs/premium-chapters.md')]"
 
 step 'Write the update manifest twice'
 mkdir -p "$TMP/core/komaengine"
@@ -226,16 +242,16 @@ ok "throwaway key $KEY_ID"
 "$RELEASE/koma-sign.sh" verify "$PUBLIC" "$TMP/index-1.json"
 
 step 'Verify with SignedDocument and unpack with SafeZipExtractor in the PHP test container'
-python3 -I - "$TMP" "$KEY_ID" "$PUBLIC" "$(basename "$PREMIUM")" > "$ROOT/$PAYLOAD" <<'PY'
+python3 -I - "$TMP" "$KEY_ID" "$PUBLIC" "premium-chapters-$PREMIUM_VERSION.zip" "koma-ads-$ADS_VERSION.zip" > "$ROOT/$PAYLOAD" <<'PY'
 import base64, json, sys
-tmp, key_id, public, premium = sys.argv[1:5]
+tmp, key_id, public, *plugins = sys.argv[1:]
 read = lambda name: base64.b64encode(open(f'{tmp}/{name}', 'rb').read()).decode()
 payload = {
     'key_id': key_id,
     'public_key': public,
     'update': {'body': read('update-1.json'), 'sig': read('update-1.json.sig')},
     'index': {'body': read('index-1.json'), 'sig': read('index-1.json.sig')},
-    'packages': {name: read(f'packages-1/{name}') for name in ['margin-note-1.0.0.zip', 'aozora-1.0.0.zip', premium]},
+    'packages': {name: read(f'packages-1/{name}') for name in ['margin-note-1.0.0.zip', 'aozora-1.0.0.zip', *plugins]},
 }
 print(json.dumps(payload))
 PY

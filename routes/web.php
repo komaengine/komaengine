@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\SeriesArchiveController;
 use App\Http\Controllers\Admin\SeriesArchiveImportController;
 use App\Http\Controllers\BrandingController;
 use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\ChapterPreviewController;
 use App\Http\Controllers\CommentController;
 use App\Http\Controllers\CommentReportController;
 use App\Http\Controllers\MatureContentController;
@@ -25,7 +26,9 @@ use App\Livewire\Admin\Dashboard;
 use App\Livewire\Admin\Extensions;
 use App\Livewire\Admin\Genres;
 use App\Livewire\Admin\Moderation;
+use App\Livewire\Admin\MyUploads;
 use App\Livewire\Admin\PluginDirectory;
+use App\Livewire\Admin\ReviewQueue;
 use App\Livewire\Admin\Series\Edit as SeriesEdit;
 use App\Livewire\Admin\Series\Index as SeriesIndex;
 use App\Livewire\Admin\Settings as AdminSettings;
@@ -104,10 +107,11 @@ Route::middleware([EnsureSeriesIsVisible::class, EnsureMatureContentAccess::clas
     Route::get('/media/series/{series:slug}/{variant}', [MediaController::class, 'series'])
         ->where('variant', 'cover|thumbnail')
         ->name('media.series');
-    Route::get('/media/series/{series:slug}/chapters/{chapter}/pages/{page}', [MediaController::class, 'page'])
-        ->scopeBindings()
-        ->name('media.page');
 });
+Route::get('/media/series/{series:slug}/chapters/{chapter}/pages/{page}', [MediaController::class, 'page'])
+    ->scopeBindings()
+    ->middleware([EnsureSeriesIsVisible::class.':'.EnsureSeriesIsVisible::OR_OWN_DRAFT, EnsureMatureContentAccess::class])
+    ->name('media.page');
 // Permalink bases are operator-configurable (Settings → Permalinks). Named
 // routes mean URL generation follows automatically. Falls back to defaults
 // before the settings table exists (fresh install).
@@ -183,11 +187,18 @@ Route::middleware(['auth', 'can:access-admin'])->prefix('admin')->group(function
         ->name('admin.series.export');
     Route::get('/series/{series:slug}/chapters/{chapter}/pages', ChapterPages::class)
         ->scopeBindings()
-        ->middleware('can:edit_series')
+        ->middleware('can:open,chapter')
         ->name('admin.series.chapters.pages');
+    // The page images ask for age confirmation, so the preview asks first.
+    Route::get('/series/{series:slug}/chapters/{chapter}/preview', ChapterPreviewController::class)
+        ->scopeBindings()
+        ->middleware(['can:open,chapter', EnsureMatureContentAccess::class])
+        ->name('admin.series.chapters.preview');
     Route::get('/series/{series:slug}', SeriesEdit::class)->middleware('can:edit_series')->name('admin.series.edit');
 
     Route::get('/upload', Uploader::class)->middleware('can:upload_chapters')->name('admin.upload');
+    Route::get('/uploads', MyUploads::class)->middleware('can:upload_chapters')->name('admin.uploads');
+    Route::get('/review', ReviewQueue::class)->middleware('can:edit_series')->name('admin.review');
     Route::get('/archives/import', ArchiveImporter::class)->middleware('can:edit_series')->name('admin.archives.import');
     Route::post('/archives/import', SeriesArchiveImportController::class)
         ->middleware('can:edit_series')

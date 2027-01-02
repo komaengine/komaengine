@@ -7,6 +7,7 @@ use App\Engine\Settings\Settings;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
+use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -157,6 +158,31 @@ test('archive export and the page manager are staff-only', function () {
 
     auth()->logout();
     $this->get(route('admin.series.export', $this->site->series))->assertRedirect(route('login'));
+});
+
+test('whoever uploaded a paid chapter sees it while it is a draft, and pays like anyone once it is published', function () {
+    $uploader = User::factory()->create();
+    $uploader->assignRole('Uploader');
+    $this->site->paid->forceFill(['uploaded_by' => $uploader->id])->save();
+    $page = pageUrl($this->site->series, $this->site->paid, $this->site->pages[0]);
+    $preview = route('admin.series.chapters.preview', [$this->site->series, $this->site->paid]);
+    $this->actingAs($uploader);
+
+    $this->get(premiumReaderUrl($this->site->paid))->assertForbidden();
+    $this->get($page)->assertNotFound();
+    $this->get($preview)->assertForbidden();
+
+    $this->site->paid->unpublish();
+    $this->get($page)->assertOk();
+    $this->get($preview)->assertOk()->assertSee($page, false);
+    // Not even the draft of a chapter they bought, for anyone else.
+    app(Entitlements::class)->grantFromCheckout(paidSession($this->site->buyer, $this->site->paid));
+    $this->actingAs($this->site->buyer)->get($page)->assertNotFound();
+    $this->get($preview)->assertForbidden();
+
+    $this->site->paid->publish();
+    $this->actingAs($uploader)->get($page)->assertNotFound();
+    $this->get($preview)->assertForbidden();
 });
 
 test('no paid response can be stored by a shared cache', function () {

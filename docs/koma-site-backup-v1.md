@@ -154,9 +154,10 @@ unchanged, and nothing about the bucket (endpoint, name, prefix, or
 credentials) is recorded. An object whose name is not a safe relative path
 (rule: `/`-separated segments of `A-Z a-z 0-9 . _ -`, never `.` or `..`),
 any listing or read failure, an object that changes while it is copied, or a
-page, cover, thumbnail, or branding path the database names but the bucket
-lacks fails the backup before anything is published. A local site's backup
-is unchanged and has no database reference check.
+page, original of a marked page, cover, thumbnail, branding, or watermark logo
+path the database names but the bucket lacks fails the backup before anything
+is published. A local site's backup is unchanged and has no database reference
+check.
 
 `restore` takes `--media-target=local` (the default) or `bucket`. A local
 target receives the media files and the restored database's

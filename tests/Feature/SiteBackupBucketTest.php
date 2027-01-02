@@ -6,6 +6,7 @@ use App\Engine\Settings\Settings;
 use App\Engine\Themes\ThemeManager;
 use App\Media\MediaStorage;
 use App\Media\StorageMarker;
+use App\Media\Watermark\WatermarkRun;
 use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
@@ -14,6 +15,7 @@ use App\Recovery\SiteBackupCreator;
 use App\Recovery\SiteBackupException;
 use App\Recovery\SiteBackupRestorer;
 use App\Recovery\SiteBackupVerifier;
+use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -164,6 +166,9 @@ function bucketSiteMedia(): array
     $media = [
         "pages/{$series->id}/{$chapter->id}/001.webp" => random_bytes(3000),
         "pages/{$series->id}/{$chapter->id}/002.webp" => random_bytes(70000),
+        // A page with a watermark has two files.
+        "pages/{$series->id}/{$chapter->id}/003.webp" => random_bytes(900),
+        "pages/{$series->id}/{$chapter->id}/marked/003-abcdefghijkl.webp" => random_bytes(950),
         "covers/{$uuid}/cover.webp" => random_bytes(2000),
         "covers/{$uuid}/thumbnail.webp" => random_bytes(500),
         'branding/logo-'.str_repeat('a', 32).'.webp' => random_bytes(400),
@@ -171,6 +176,10 @@ function bucketSiteMedia(): array
     ];
     Page::create(['chapter_id' => $chapter->id, 'sort_order' => 1, 'image_path' => "pages/{$series->id}/{$chapter->id}/001.webp"]);
     Page::create(['chapter_id' => $chapter->id, 'sort_order' => 2, 'image_path' => "pages/{$series->id}/{$chapter->id}/002.webp"]);
+    Page::query()->forceCreate([
+        'chapter_id' => $chapter->id, 'sort_order' => 3, 'image_path' => "pages/{$series->id}/{$chapter->id}/marked/003-abcdefghijkl.webp",
+        'clean_path' => "pages/{$series->id}/{$chapter->id}/003.webp", 'clean_size' => 900, 'mark' => str_repeat('0', 16),
+    ]);
     $series->update(['cover_path' => "covers/{$uuid}/cover.webp", 'cover_thumbnail_path' => "covers/{$uuid}/thumbnail.webp"]);
     app(Settings::class)->set(SiteBranding::LOGO, ['path' => 'branding/logo-'.str_repeat('a', 32).'.webp', 'width' => 10, 'height' => 10, 'mime' => 'image/webp']);
 
@@ -310,6 +319,41 @@ describe('creating', function () {
 
         expect(bucketBackupMedia($backup))->toBe([])
             ->and(is_dir($this->root.'/backup/storage/public/media'))->toBeTrue();
+    });
+
+    test('a watermark run that starts just before the site goes down stops the backup', function () {
+        config(['filesystems.disks.media' => ['driver' => 'local', 'root' => $this->root.'/none', 'throw' => false]]);
+        Storage::forgetDisk('media');
+        app()->instance(MaintenanceMode::class, new class(app(MaintenanceMode::class)) implements MaintenanceMode
+        {
+            public function __construct(private readonly MaintenanceMode $mode) {}
+
+            public function activate(array $payload): void
+            {
+                WatermarkRun::begin(['action' => 'remove', 'token' => 'a', 'queued_at' => time(), 'mark' => null, 'total' => 1, 'last_id' => 1]);
+                $this->mode->activate($payload);
+            }
+
+            public function deactivate(): void
+            {
+                $this->mode->deactivate();
+            }
+
+            public function active(): bool
+            {
+                return $this->mode->active();
+            }
+
+            public function data(): array
+            {
+                return $this->mode->data();
+            }
+        });
+
+        expect(fn () => app(SiteBackupCreator::class)->create($this->root.'/backup', $this->root.'/secrets.age'))
+            ->toThrow(SiteBackupException::class, WatermarkRun::REFUSAL)
+            ->and(is_dir($this->root.'/backup'))->toBeFalse()
+            ->and(app()->maintenanceMode()->active())->toBeFalse();
     });
 
     test('a media file the database names but the bucket lacks fails the backup, with a count and the first names', function () {
@@ -598,8 +642,8 @@ describe('restoring', function () {
 
         expect(fn () => bucketRestorer($target, $handler)->restore($this->root.'/backup', $this->root.'/restored', true, mediaTarget: 'bucket', mediaCredentials: $credentials))
             ->toThrow(SiteBackupException::class, $failure === 'changed'
-                ? 'read back from the bucket target does not match the backup. 1 of 6 media files were uploaded and checked. Nothing was published and the backup is unchanged. That prefix is partly written: do not reuse it. Use a new, empty prefix and run the restore again.'
-                : 'could not be uploaded to the bucket target (denied_write). 1 of 6 media files were uploaded and checked. Nothing was published')
+                ? 'read back from the bucket target does not match the backup. 1 of 8 media files were uploaded and checked. Nothing was published and the backup is unchanged. That prefix is partly written: do not reuse it. Use a new, empty prefix and run the restore again.'
+                : 'could not be uploaded to the bucket target (denied_write). 1 of 8 media files were uploaded and checked. Nothing was published')
             ->and(File::exists($this->root.'/restored'))->toBeFalse()
             ->and(glob($this->root.'/.restored.restore-staging-*'))->toBe([])
             ->and(bucketObjects($target, 'restored/site'))->not->toHaveKey('.koma/site.json')
@@ -631,7 +675,7 @@ describe('restoring', function () {
         };
 
         expect(fn () => $restorer->restore($this->root.'/backup', $this->root.'/restored', true, mediaTarget: 'bucket', mediaCredentials: bucketCredentialsFile($this->root, bucketTargetEnvironment())))
-            ->toThrow(SiteBackupException::class, 'Site restore stopped after it began writing media to the bucket target (Bucket "koma-restore" at https://restore.example.test, region auto, prefix "restored/site"). simulated interruption. 6 of 6 media files were uploaded and checked.')
+            ->toThrow(SiteBackupException::class, 'Site restore stopped after it began writing media to the bucket target (Bucket "koma-restore" at https://restore.example.test, region auto, prefix "restored/site"). simulated interruption. 8 of 8 media files were uploaded and checked.')
             ->and(File::exists($this->root.'/restored'))->toBeFalse()
             ->and(bucketObjects($target, 'restored/site'))->toHaveKey('.koma/site.json');
     });

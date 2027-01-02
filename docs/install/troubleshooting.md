@@ -47,6 +47,13 @@ Find the message or symptom you see. For the step-by-step guides, see
 | `Request Entity Too Large` (HTTP 413) when uploading | A web-server limit is lower than PHP's. | See [Upload failures](#upload-failures). |
 | Scheduled chapters never publish, or archive imports stay queued | The cron job is not running, or uses the wrong path or PHP. | Check the cron job against [Queue and scheduler](shared-hosting.md#queue-and-scheduler). Run its command once by hand in the terminal to see its error. |
 
+## Pages without styles, or visitors locked out together
+
+On a site behind an HTTPS proxy, pages without styles and buttons that do nothing mean
+that KomaEngine does not know about the proxy. So does an account that nobody can sign
+in to after someone else typed wrong passwords. Name the proxy:
+[A proxy or CDN in front of your site](reverse-proxy.md).
+
 ## Installer setup token
 
 Before the first browser setup, run `php artisan koma:installer-token` as the
@@ -182,7 +189,12 @@ rerun it with `--force`; forced replacement keeps a timestamped backup.
 Run `php artisan schedule:list`, then ensure `schedule:run` executes every
 minute or the Docker `scheduler` service is healthy. On Ubuntu, also inspect
 `komaengine-scheduler.timer` and `komaengine-scheduler.service` with
-`systemctl status` and `journalctl`. Times are stored in UTC.
+`systemctl status` and `journalctl`. Publication times follow the site's time zone
+(**Settings → General → Timezone**).
+
+A chapter that [waits for an editor](../team-review.md) is not published, even when
+the time its uploader asked for passes. Editors find it under **Series & Chapters →
+Review Queue**.
 
 ## Every chapter is closed
 

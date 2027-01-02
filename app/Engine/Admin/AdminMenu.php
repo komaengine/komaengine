@@ -14,10 +14,10 @@ use Throwable;
  * The filter receives `['primary' => […], 'manage' => […], 'system' => […]]`
  * in the documented item shape and returns it changed. Only two kinds of
  * change are kept: a new top-level item, which joins the end of System, and a
- * new child of an existing core item. Both must link to a plugin admin page
- * (`admin.plugin.*`) and name a capability. Every core item comes back
- * exactly as core defined it, in core's order, so a plugin cannot remove,
- * reorder, or rewrite core navigation.
+ * new child of an existing core item, which may have children of its own. All
+ * must link to a plugin admin page (`admin.plugin.*`) and name a capability.
+ * Every core item comes back exactly as core defined it, in core's order, so a
+ * plugin cannot remove, reorder, or rewrite core navigation.
  */
 final class AdminMenu
 {
@@ -67,7 +67,7 @@ final class AdminMenu
                 $added = $returnedItems
                     ->filter(fn (array $candidate): bool => ($candidate['route'] ?? null) === $item['route'])
                     ->flatMap(fn (array $candidate) => is_array($candidate['children'] ?? null) ? $candidate['children'] : [])
-                    ->map(fn (mixed $child) => $this->pluginItem($child, withChildren: false))
+                    ->map(fn (mixed $child) => $this->pluginItem($child))
                     ->filter()
                     ->unique('route')
                     ->values()
@@ -76,7 +76,7 @@ final class AdminMenu
                 if ($added !== []) {
                     // A plugin child page also makes its core section current.
                     $core[$section][$index]['children'] = [...($item['children'] ?? []), ...$added];
-                    $core[$section][$index]['match'] = [...Arr::wrap($item['match']), ...array_column($added, 'match')];
+                    $core[$section][$index]['match'] = [...Arr::wrap($item['match']), ...Arr::flatten(array_column($added, 'match'))];
                 }
             }
         }
@@ -85,8 +85,9 @@ final class AdminMenu
             ...$core['system'],
             ...$returnedItems
                 ->reject(fn (array $item): bool => in_array($item['route'] ?? null, $coreRoutes, true))
-                ->map(fn (array $item) => $this->pluginItem($item, withChildren: true))
+                ->map(fn (array $item) => $this->pluginItem($item))
                 ->filter()
+                ->map(fn (array $item): array => $item + ['icon' => self::DEFAULT_ICON])
                 ->unique('route')
                 ->values()
                 ->all(),
@@ -101,21 +102,24 @@ final class AdminMenu
      *
      * @return array<string, mixed>|null
      */
-    private function pluginItem(mixed $item, bool $withChildren): ?array
+    private function pluginItem(mixed $item, bool $withChildren = true): ?array
     {
         if (! is_array($item)) {
             return null;
         }
 
         $route = $item['route'] ?? null;
-        $label = trim((string) ($item['label'] ?? ''));
-        $can = trim((string) ($item['can'] ?? ''));
+        $label = is_string($item['label'] ?? null) ? trim($item['label']) : '';
+        $can = is_string($item['can'] ?? null) ? trim($item['can']) : '';
 
         if (! is_string($route) || ! str_starts_with($route, 'admin.plugin.') || ! Route::has($route) || $label === '' || $can === '') {
             return null;
         }
 
-        $clean = ['route' => $route, 'label' => $label, 'match' => $route, 'can' => $can];
+        // Further pages of the same plugin that belong to the item, such as an editor the menu does not list.
+        $own = implode('.', array_slice(explode('.', $route), 0, 3)).'.';
+        $also = array_filter(Arr::wrap($item['match'] ?? []), fn (mixed $page): bool => is_string($page) && str_starts_with($page, $own));
+        $clean = ['route' => $route, 'label' => $label, 'match' => [$route, ...array_values($also)], 'can' => $can];
 
         if ($withChildren) {
             $children = collect(is_array($item['children'] ?? null) ? $item['children'] : [])
@@ -124,9 +128,11 @@ final class AdminMenu
                 ->values()
                 ->all();
 
-            $clean['icon'] = is_string($item['icon'] ?? null) && $item['icon'] !== '' ? $item['icon'] : self::DEFAULT_ICON;
-            $clean['match'] = [$route, ...array_column($children, 'route')];
+            if (is_string($item['icon'] ?? null) && $item['icon'] !== '') {
+                $clean['icon'] = $item['icon'];
+            }
             if ($children !== []) {
+                $clean['match'] = [...$clean['match'], ...Arr::flatten(array_column($children, 'match'))];
                 $clean['children'] = $children;
             }
         }

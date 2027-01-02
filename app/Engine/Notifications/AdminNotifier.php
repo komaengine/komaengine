@@ -3,11 +3,14 @@
 namespace App\Engine\Notifications;
 
 use App\Engine\Settings\Settings;
+use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\CommentReport;
 use App\Models\SeriesArchiveImport;
 use App\Models\User;
 use App\Notifications\AdminNotice;
+use App\Support\Koma;
+use App\Support\MailText;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Throwable;
@@ -56,6 +59,27 @@ class AdminNotifier
             actionLabel: 'Review the report',
             actionUrl: $this->route('admin.comments'),
         ));
+    }
+
+    public function chapterSubmitted(Chapter $chapter): void
+    {
+        $this->send('notify_chapter_submitted', function () use ($chapter): AdminNotice {
+            $pages = $chapter->pages()->count();
+
+            return new AdminNotice(
+                subject: 'A chapter is waiting for review',
+                lines: array_values(array_filter([
+                    ($chapter->uploader?->name ?? 'An uploader').' submitted '.$chapter->fullName()
+                        .' ('.($pages === 1 ? '1 page' : $pages.' pages').').',
+                    $chapter->review_publish_at
+                        ? 'They asked for it to be published on '.Koma::formatDateTime($chapter->review_publish_at).' ('.config('app.timezone').' time).'
+                        : null,
+                    'It stays hidden from readers until an editor approves it.',
+                ])),
+                actionLabel: 'Open the review queue',
+                actionUrl: $this->route('admin.review'),
+            );
+        });
     }
 
     public function userRegistered(User $user): void
@@ -172,7 +196,7 @@ class AdminNotifier
         $commentable = $comment->commentable;
 
         return match (true) {
-            $commentable instanceof \App\Models\Chapter => trim(
+            $commentable instanceof Chapter => trim(
                 ($commentable->series?->title ?? 'a series').' chapter '.$commentable->displayNumber()
             ),
             $commentable instanceof \App\Models\Series => $commentable->title,
@@ -185,11 +209,11 @@ class AdminNotifier
         return Str::limit(trim(preg_replace('/\s+/u', ' ', $body) ?? $body), 240);
     }
 
-    /** Route helper that tolerates being called from a context with no routes (console, tests). */
+    /** A page of this site, or null where there are no routes (console, tests). */
     protected function route(string $name): ?string
     {
         try {
-            return route($name);
+            return MailText::url($name);
         } catch (Throwable) {
             return null;
         }

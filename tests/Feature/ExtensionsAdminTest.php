@@ -304,7 +304,7 @@ test('the hook catalog lists every hook core fires', function () {
                 continue;
             }
             preg_match_all(
-                "/(?:doAction|applyFilters|emitAction|@action|@filter)\(\s*'([a-z_.]+)'|const FILTER = '([a-z_.]+)'/",
+                "/(?:doAction(?:Safely)?|applyFilters|emitAction|@action|@filter)\(\s*'([a-z_.]+)'|const (?:\w+_)?FILTER = '([a-z_.]+)'/",
                 (string) file_get_contents($file->getPathname()),
                 $matches,
             );
@@ -317,7 +317,7 @@ test('the hook catalog lists every hook core fires', function () {
     $catalog = array_column(config('koma.hooks'), 'name');
     sort($catalog);
 
-    expect($fired)->toHaveCount(25)
+    expect($fired)->toHaveCount(29)
         ->and($catalog)->toBe($fired);
 });
 

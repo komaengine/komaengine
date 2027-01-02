@@ -108,6 +108,26 @@
                 </div>
                 @break
 
+            @case('chapter_review')
+                <div class="p-4">
+                    <div class="font-display text-[24px] font-extrabold">{{ number_format($reviewCount) }}</div>
+                    <div class="mt-0.5 text-[11.5px] font-semibold text-muted">{{ $reviewCount === 1 ? 'Chapter waits for an editor' : 'Chapters wait for an editor' }}</div>
+                </div>
+                @if ($longestWaiting->isNotEmpty())
+                    <ul class="divide-y divide-line-soft border-t border-line-soft">
+                        @foreach ($longestWaiting as $chapter)
+                            <li class="px-4 py-2.5">
+                                <div class="truncate text-[12.5px] font-semibold">{{ $chapter->fullName() }}</div>
+                                <div class="text-[11.5px] text-muted">{{ $chapter->uploader?->name ?? 'Former member' }} · {{ \App\Support\Koma::timeAgo($chapter->review_submitted_at) }}</div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+                <div class="border-t border-line-soft bg-paper/60 px-4 py-3 text-right">
+                    <a href="{{ route('admin.review') }}" class="text-[12px] font-bold text-koma hover:underline">Open review queue →</a>
+                </div>
+                @break
+
             @case('recent_activity')
                 <div class="divide-y divide-line-soft">
                     @forelse ($recentChapters as $chapter)

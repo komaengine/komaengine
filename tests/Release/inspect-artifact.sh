@@ -43,7 +43,13 @@ required=(
     docs/install/shared-hosting.md
     docs/install/troubleshooting.md
     docs/install/recovery.md
+    docs/koma-ads.md
     docs/storage.md
+    docs/team-review.md
+    docs/watermark.md
+    resources/images/watermark-sample.png
+    resources/fonts/NotoSans-Bold.ttf
+    resources/fonts/NotoSans-LICENSE.txt
 )
 
 for path in "${required[@]}"; do
@@ -181,11 +187,11 @@ for forbidden in \
     fi
 done
 
-# Directory-only extensions (Premium Chapters) reach sites only through the
-# directory, so no copy of one may ride along anywhere in the release.
-if find "$PACKAGE" -type d -name premium-chapters -print -quit | grep -q .; then
+# Directory-only extensions (Koma Ads, Premium Chapters) reach sites only through
+# the directory, so no copy of one may ride along anywhere in the release.
+if find "$PACKAGE" -type d \( -name koma-ads -o -name premium-chapters \) -print -quit | grep -q .; then
     echo "Artifact contains a directory-only extension:" >&2
-    find "$PACKAGE" -type d -name premium-chapters -print >&2
+    find "$PACKAGE" -type d \( -name koma-ads -o -name premium-chapters \) -print >&2
     exit 1
 fi
 

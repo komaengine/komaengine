@@ -29,6 +29,8 @@ install it only if you want it.
   "Buy this chapter for USD 1.99 to read it." Signed out, it offers
   **Sign in**; signed in, **Buy** and, when a plan is on sale,
   **Subscribe**. Its page images are not served to anyone who has not paid.
+- Subscribers see no ads, from KomaEngine 1.5 on, unless you
+  [turn that off](#no-ads-for-subscribers).
 - After paying, the reader comes back to the chapter and reads it. **My
   purchases** (`/plugins/premium-chapters/purchases`, linked from the locked
   page) lists their unlocks and their subscription, and their **Account**
@@ -52,8 +54,9 @@ php artisan koma:extension:install plugin premium-chapters
 
 Then click **Enable** under Premium Chapters on the Plugins screen. Enabling
 creates its tables; if that fails, it stays disabled and the Plugins screen
-says why. It adds **System → Premium Chapters** with **Sales**, **Pricing**,
-and **Settings**. Only administrators see them.
+says why. It adds **Series & Chapters → Premium Chapters** with **Sales**,
+**Pricing**, and **Settings**; before KomaEngine 1.5, **Premium Chapters** is a
+menu item of its own under System. Only administrators see it.
 
 Updates appear on **Plugins** and **Updates** when the directory lists a newer
 version; **Update** installs it the same way.
@@ -226,6 +229,22 @@ keys change to another account, or from test to live, Settings says that
 readers cannot subscribe until you click **Save plan** again. For keys set as
 environment variables, click **Test connection** after changing them to have
 the plan checked.
+
+### No ads for subscribers
+
+**Subscribers see no ads**, under **Subscription plan**, is on when you install or
+update the plugin, and is saved as soon as you click it. It needs KomaEngine 1.5
+or later; on an earlier version the box is not there.
+
+While it is on, a reader whose subscription is active or in a trial sees no ads
+in KomaEngine's ad spots, whether [Koma Ads](koma-ads.md) or another plugin fills
+them. Ads that a theme or plugin shows in some other way are not covered. When
+the subscription ends or a renewal fails, the ads come back together with the
+locks. A reader who bought single chapters still sees ads.
+
+While advertising is on for the site too, the locked page and **My purchases**
+tell readers that subscribers see no ads. If you turn the box off later,
+remember that people may have subscribed because of that line.
 
 ### What goes to Stripe
 
@@ -408,6 +427,18 @@ Then, with test keys:
 Update from **Plugins**, or with
 `php artisan koma:extension:update plugin premium-chapters`. The version you run
 is on the Plugins screen.
+
+### 1.1.0
+
+There is no database update to run. If you come from 1.0.0, also do what
+[1.0.1](#101) asks for.
+
+- Subscribers see no ads. This is on after the update; to go on showing them ads,
+  turn off **Subscribers see no ads** under **Settings → Subscription plan**. It
+  needs KomaEngine 1.5 or later, and changes nothing on earlier versions.
+- On KomaEngine 1.5 or later, the menu item moved from System to **Series &
+  Chapters → Premium Chapters**. The addresses of its pages stay the same.
+- A link on **Pricing** was too pale to read well.
 
 ### 1.0.1
 

@@ -15,6 +15,12 @@ class User extends Authenticatable
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasFactory, HasRoles, Notifiable;
 
+    protected static function booted(): void
+    {
+        // The column has no foreign key; its migration says why.
+        static::deleted(fn (User $user) => $user->uploadedChapters()->toBase()->update(['uploaded_by' => null]));
+    }
+
     /**
      * The attributes that are mass assignable.
      *
@@ -66,6 +72,11 @@ class User extends Authenticatable
     public function apiTokens(): HasMany
     {
         return $this->hasMany(ApiToken::class);
+    }
+
+    public function uploadedChapters(): HasMany
+    {
+        return $this->hasMany(Chapter::class, 'uploaded_by');
     }
 
     public function comments(): HasMany

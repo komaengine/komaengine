@@ -18,8 +18,13 @@ KomaEngine Community Edition is free and open source under the
   settings, and API tokens.
 - Chapter publishing from the browser or a token-authenticated bulk API, with
   scheduled releases.
+- Publishing as a team, if you want it: an editor
+  [reviews each chapter](docs/team-review.md) before readers see it. Uploaders can
+  work on their own drafts either way.
 - Local image processing. Manga media is kept in protected storage and served
   through routes that respect visibility and mature-content settings.
+- Your [watermark](docs/watermark.md) on chapter pages, if you turn it on: a logo or
+  a line of text. Every original is kept, so you can change or remove it later.
 - Media on the server's disk, the default, or in a private S3-compatible
   bucket in your own provider account, chosen in the installer, in
   **Settings**, or in the server environment. KomaEngine still serves every
@@ -30,10 +35,10 @@ KomaEngine Community Edition is free and open source under the
   [Media storage](docs/storage.md).
 - Portable series archives (Koma Archive v2, with v1 still importable) for
   moving series between sites, with queued, retryable imports.
-- Theme and plugin extension points, including optional support links and
-  plugin-rendered header and footer slots, plus a bundled Members-only
-  chapters plugin, off until you enable it, that keeps chosen chapters for
-  signed-in readers.
+- Theme and plugin extension points, including optional support links and ad
+  spots that a plugin can fill on public pages and in the reader, plus a bundled
+  Members-only chapters plugin, off until you enable it, that keeps chosen
+  chapters for signed-in readers. KomaEngine itself stores no ad code.
 - A web installer protected by a setup token generated on the server, and an
   operational health check, `koma:doctor`.
 - Full-site backup, independent verification, and guarded restore for SQLite,
@@ -48,8 +53,11 @@ KomaEngine Community Edition is free and open source under the
 - Paid chapters, if you want them: **Premium Chapters**, a free first-party
   plugin installed from **Plugins → Add new**, sells your own chapters as
   one-time unlocks and a site-wide subscription through your own Stripe
-  account. KomaEngine takes no cut and never sees the payments; see
-  [Premium Chapters](docs/premium-chapters.md).
+  account. KomaEngine takes no cut and never sees the payments. Subscribers see no
+  ads, unless you turn that off; see [Premium Chapters](docs/premium-chapters.md).
+- Ads, if you want them: **Koma Ads**, another free first-party plugin, puts your
+  own ad network's code, or a sponsor's banner, on your pages and in the reader;
+  see [Koma Ads](docs/koma-ads.md).
 
 ## Who it is for
 

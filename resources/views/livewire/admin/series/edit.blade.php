@@ -271,20 +271,38 @@
                             <span class="flex-1 truncate text-[13.5px] font-semibold">{{ $chapter->title ?: 'Chapter '.$chapter->displayNumber() }}</span>
                             <input wire:model="chapterLanguages.{{ $chapter->id }}" placeholder="lang" aria-label="Chapter {{ $chapter->displayNumber() }} language" class="h-8 w-16 rounded-md border border-line px-2 font-mono text-[11.5px] outline-none focus:border-koma">
                             <span class="text-xs text-faint">{{ $chapter->pages_count }}p</span>
-                            @if ($chapter->isPublished())
-                                <span class="rounded-md bg-[oklch(0.7_0.13_150_/_0.15)] px-2 py-0.5 text-[10.5px] font-bold text-[oklch(0.42_0.12_150)]">Published</span>
-                            @elseif ($chapter->isScheduled())
-                                <span class="rounded-md bg-[oklch(0.68_0.12_245_/_0.14)] px-2 py-0.5 text-[10.5px] font-bold text-[oklch(0.42_0.12_245)]">Scheduled · {{ $chapter->published_at->timezone(config('app.timezone'))->format('M j, g:i A') }}</span>
-                            @else
-                                <span class="rounded-md bg-[oklch(0.7_0.14_60_/_0.18)] px-2 py-0.5 text-[10.5px] font-bold text-[oklch(0.48_0.14_60)]">Draft</span>
-                            @endif
+                            <x-chapter-state :chapter="$chapter" />
                             @if ($chapter->pages_count > 0)
                                 <a href="{{ route('admin.series.chapters.pages', [$series, $chapter]) }}" class="rounded-md border border-line px-2.5 py-1 text-[12px] font-semibold hover:border-koma hover:text-koma">Manage pages</a>
                             @endif
                             <button type="button" wire:click="togglePublish({{ $chapter->id }})" class="rounded-md bg-paper px-2.5 py-1 text-[12px] font-semibold hover:bg-line">
                                 {{ $chapter->isPublished() ? 'Unpublish' : ($chapter->isScheduled() ? 'Publish now' : 'Publish') }}
                             </button>
+                            <button type="button" wire:click="toggleHistory({{ $chapter->id }})" aria-expanded="{{ $historyFor === $chapter->id ? 'true' : 'false' }}" aria-label="History of chapter {{ $chapter->displayNumber() }}" class="rounded-md bg-paper px-2.5 py-1 text-[12px] font-semibold hover:bg-line">History</button>
                             <button type="button" wire:click="deleteChapter({{ $chapter->id }})" wire:confirm="Delete this chapter and its pages?" class="rounded-md bg-paper px-2.5 py-1 text-[12px] font-semibold text-koma hover:bg-line">Delete</button>
+
+                            @if ($chapter->uploader)
+                                <p class="w-full truncate text-[12px] text-muted">Uploaded by {{ $chapter->uploader->name }}</p>
+                            @endif
+                            @if ($historyFor === $chapter->id)
+                                <div class="w-full border-t border-line-soft pt-2.5" data-testid="chapter-history">
+                                    @if ($history->isEmpty())
+                                        <p class="text-[12px] text-muted">Nothing recorded yet. History starts with KomaEngine 1.5.</p>
+                                    @else
+                                        <ol class="flex flex-col gap-1 text-[12px]">
+                                            @foreach ($history as $entry)
+                                                <li>
+                                                    <span class="font-semibold">{{ $entry->label() }}</span>@if ($entry->user_name) by {{ $entry->user_name }}@endif
+                                                    <span class="text-muted">· {{ $entry->created_at->timezone(config('app.timezone'))->format('M j, Y g:i A') }}</span>
+                                                    @if ($entry->note)
+                                                        <span class="block whitespace-pre-line break-words text-muted">{{ $entry->note }}</span>
+                                                    @endif
+                                                </li>
+                                            @endforeach
+                                        </ol>
+                                    @endif
+                                </div>
+                            @endif
 
                             @unless ($chapter->isPublished())
                                 <div class="flex w-full flex-wrap items-end gap-2 border-t border-line-soft pt-2.5">

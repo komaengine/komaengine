@@ -39,6 +39,6 @@ database/*.sqlite3
 # Directory-only extensions never go into the image (the Dockerfile's COPY
 # list leaves them out too).
 extensions
-# Premium Chapters was once copied into plugins/ by hand; it now comes only
-# from the directory, so a stray copy there never reaches an image.
+# These come only from the directory, so a stray copy never reaches an image.
+plugins/koma-ads
 plugins/premium-chapters

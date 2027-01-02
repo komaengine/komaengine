@@ -12,8 +12,9 @@
             <directory>tests/Feature</directory>
         </testsuite>
         <!-- First-party directory extensions, tested here and shipped
-             without their tests (see .gitattributes). -->
+             without their tests (see scripts/release/package-extension.sh). -->
         <testsuite name="Extensions">
+            <directory>extensions/plugins/koma-ads/tests</directory>
             <directory>extensions/plugins/premium-chapters/tests</directory>
         </testsuite>
     </testsuites>

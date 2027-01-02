@@ -649,6 +649,27 @@ test('a replacement keeps the rows that locks, prices, and comments belong to', 
         ->and($deleted)->toHaveCount(1);
 });
 
+test('a replacement that changes whether a chapter is out says so in its history', function () {
+    $fixture = p7ArchiveFixture($this->archiveDirectory, 'history', false, 1);
+    $series = $fixture['series'];
+    $chapter = $series->chapters()->orderBy('number')->firstOrFail();
+    $uploader = User::factory()->create();
+    $chapter->forceFill(['uploaded_by' => $uploader->id, 'status' => 'draft', 'published_at' => null, 'review_state' => 'submitted', 'review_submitted_at' => now()])->saveQuietly();
+    $replace = fn (string $mode) => app(SeriesArchiveImporter::class)->import(
+        $fixture['archive'], ArchiveImportPolicy::REPLACE, $series->id, true, publishingMode: $mode,
+    );
+    app(Settings::class)->set('default_chapter_status', 'published');
+
+    $replace(ArchivePublishingMode::SITE_DEFAULTS);
+    expect($chapter->refresh()->only('status', 'review_state', 'uploaded_by'))->toBe(['status' => 'published', 'review_state' => null, 'uploaded_by' => $uploader->id]);
+    $replace(ArchivePublishingMode::SITE_DEFAULTS);
+    $replace(ArchivePublishingMode::PRIVATE_DRAFTS);
+
+    expect($chapter->refresh()->status)->toBe('draft')
+        ->and($chapter->wasReleased())->toBeTrue()
+        ->and($chapter->history()->pluck('action')->all())->toBe(['unpublished', 'published']);
+});
+
 test('corrupt zip and corrupt json are rejected before writes', function () {
     $badZip = $this->archiveDirectory.'/bad.koma.zip';
     File::put($badZip, 'not a zip');

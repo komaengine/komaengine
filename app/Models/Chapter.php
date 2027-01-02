@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Publishing\ChapterHistory;
 use App\Support\Facades\Hook;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -9,7 +10,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
 
 class Chapter extends Model
@@ -29,6 +32,21 @@ class Chapter extends Model
     /** The largest number the column holds: decimal(8, 2). */
     public const MAX_NUMBER = '999999.99';
 
+    public const REVIEW_SUBMITTED = 'submitted';
+
+    public const REVIEW_RETURNED = 'returned';
+
+    /** Written with every status change: only a draft can be in review. */
+    public const NOT_IN_REVIEW = [
+        'review_state' => null,
+        'review_submitted_at' => null,
+        'review_publish_at' => null,
+    ];
+
+    /**
+     * `uploaded_by` and the review columns are left out on purpose: only an
+     * upload sets the first, and only ChapterReview the others.
+     */
     protected $fillable = [
         'series_id', 'number', 'title', 'scanlation_group', 'language',
         'status', 'published_at', 'views',
@@ -40,6 +58,8 @@ class Chapter extends Model
             'number' => 'decimal:2',
             'published_at' => 'datetime',
             'views' => 'integer',
+            'review_submitted_at' => 'datetime',
+            'review_publish_at' => 'datetime',
         ];
     }
 
@@ -54,9 +74,68 @@ class Chapter extends Model
         return $this->belongsTo(Series::class);
     }
 
+    /** Whether this person uploaded it and may still upload chapters. */
+    public function isUploadOf(?User $user): bool
+    {
+        return $user !== null
+            && $this->uploaded_by !== null
+            && (int) $this->uploaded_by === (int) $user->getKey()
+            && $user->can('upload_chapters');
+    }
+
+    /**
+     * Whether it is this person's own draft: their upload, neither published
+     * nor scheduled. The one rule that lets someone without `edit_series` see
+     * or change a chapter in the admin.
+     */
+    public function isDraftOf(?User $user): bool
+    {
+        return $this->status === self::STATUS_DRAFT && $this->isUploadOf($user);
+    }
+
     public function pages(): HasMany
     {
         return $this->hasMany(Page::class)->orderBy('sort_order');
+    }
+
+    /** Whoever uploaded it; null before 1.5.0, for an import, or once they are deleted. */
+    public function uploader(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'uploaded_by');
+    }
+
+    /** Newest first. */
+    public function history(): HasMany
+    {
+        return $this->hasMany(ChapterHistoryEntry::class)->orderByDesc('id');
+    }
+
+    /** The last time an editor sent it back, with the note saying what to fix. */
+    public function lastReturn(): HasOne
+    {
+        return $this->hasOne(ChapterHistoryEntry::class)
+            ->ofMany(['id' => 'max'], fn (Builder $query) => $query->where('action', ChapterHistoryEntry::RETURNED));
+    }
+
+    /** The last time it went out to readers, or an editor made it a draft again. */
+    public function lastRelease(): HasOne
+    {
+        return $this->hasOne(ChapterHistoryEntry::class)
+            ->ofMany(['id' => 'max'], fn (Builder $query) => $query->whereIn('action', [
+                ChapterHistoryEntry::PUBLISHED,
+                ChapterHistoryEntry::PUBLISHED_ON_SCHEDULE,
+                ChapterHistoryEntry::UNPUBLISHED,
+            ]));
+    }
+
+    /**
+     * Whether an editor has this draft in hand: it was published before, or
+     * taken off the schedule. Its uploader may still correct it, but only an
+     * editor publishes or deletes it. Readers may have bought or discussed it.
+     */
+    public function wasReleased(): bool
+    {
+        return $this->lastRelease !== null;
     }
 
     public function comments(): MorphMany
@@ -103,10 +182,11 @@ class Chapter extends Model
     {
         $wasPublished = $this->isPublished();
 
-        $this->forceFill([
+        $this->saveRelease([
             'status' => self::STATUS_PUBLISHED,
             'published_at' => $wasPublished ? $this->published_at : now(),
-        ])->save();
+            ...self::NOT_IN_REVIEW,
+        ], $wasPublished ? null : ChapterHistoryEntry::PUBLISHED);
 
         if (! $wasPublished) {
             Hook::doAction('chapter.published', $this);
@@ -123,20 +203,25 @@ class Chapter extends Model
             throw new InvalidArgumentException('A scheduled publication time must be in the future.');
         }
 
-        $this->forceFill([
+        $this->saveRelease([
             'status' => self::STATUS_SCHEDULED,
             'published_at' => $publishAt,
-        ])->save();
+            ...self::NOT_IN_REVIEW,
+        ], ChapterHistoryEntry::SCHEDULED);
 
         Hook::doAction('chapter.scheduled', $this);
     }
 
     public function unpublish(): void
     {
-        $this->forceFill([
+        $wasDraft = $this->status === self::STATUS_DRAFT && $this->published_at === null;
+
+        $this->saveRelease([
             'status' => self::STATUS_DRAFT,
             'published_at' => null,
-        ])->save();
+            // A draft is already unpublished, so one in review stays there.
+            ...($wasDraft ? [] : self::NOT_IN_REVIEW),
+        ], $wasDraft ? null : ChapterHistoryEntry::UNPUBLISHED);
     }
 
     /**
@@ -153,6 +238,7 @@ class Chapter extends Model
             ->update([
                 'status' => self::STATUS_PUBLISHED,
                 'updated_at' => now(),
+                ...self::NOT_IN_REVIEW,
             ]);
 
         if ($claimed !== 1) {
@@ -160,10 +246,31 @@ class Chapter extends Model
         }
 
         $this->refresh();
+        app(ChapterHistory::class)->record($this, ChapterHistoryEntry::PUBLISHED_ON_SCHEDULE, null);
         Hook::doAction('chapter.saved', $this);
         Hook::doAction('chapter.published', $this);
 
         return true;
+    }
+
+    /**
+     * Save with the history entry, or neither. Plugins hear of it afterwards:
+     * one that fails must not cost the entry, which decides what the uploader
+     * may still do ({@see wasReleased()}).
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function saveRelease(array $attributes, ?string $action): void
+    {
+        $this->getConnection()->transaction(function () use ($attributes, $action): void {
+            $this->forceFill($attributes)->saveQuietly();
+
+            if ($action !== null) {
+                app(ChapterHistory::class)->record($this, $action, Auth::user());
+            }
+        });
+
+        Hook::doAction('chapter.saved', $this);
     }
 
     /**
@@ -172,6 +279,12 @@ class Chapter extends Model
     public function displayNumber(): string
     {
         return rtrim(rtrim(number_format((float) $this->number, 2, '.', ''), '0'), '.');
+    }
+
+    /** The chapter with its series, for messages: "Harbor Lights, chapter 3". */
+    public function fullName(): string
+    {
+        return $this->series->title.', chapter '.$this->displayNumber();
     }
 
     public function label(): string

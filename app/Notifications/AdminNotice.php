@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -41,7 +42,8 @@ class AdminNotice extends Notification implements ShouldQueue
             ->subject('['.\App\Support\Koma::siteTitle().'] '.$this->subject);
 
         foreach ($this->lines as $line) {
-            $message->line($line);
+            // Lines quote what readers and uploaders wrote.
+            $message->line(MailText::plain($line));
         }
 
         if ($this->actionLabel !== null && $this->actionUrl !== null) {

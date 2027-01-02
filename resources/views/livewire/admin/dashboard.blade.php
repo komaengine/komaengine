@@ -99,7 +99,7 @@
         @foreach ($dashboardPreferences['columns'] as $columnIndex => $widgetIds)
             <div
                 data-dashboard-column="{{ $columnIndex }}"
-                class="flex min-h-24 flex-col gap-4 rounded-2xl outline-none transition-colors"
+                class="flex min-h-24 min-w-0 flex-col gap-4 rounded-2xl outline-none transition-colors"
                 :class="dragging ? 'bg-koma/[0.035]' : ''"
             >
                 @foreach ($widgetIds as $widgetId)

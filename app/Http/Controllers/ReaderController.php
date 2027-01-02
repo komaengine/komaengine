@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Engine\Analytics\CommunityAnalyticsDispatcher;
+use App\Engine\Monetization\CommunitySlotRenderer;
 use App\Models\Chapter;
 use App\Models\Series;
 use App\Publishing\ChapterAccess;
@@ -78,6 +79,8 @@ class ReaderController extends Controller
      */
     protected function locked(Series $series, Chapter $chapter, ?Chapter $prev, ?Chapter $next, ChapterAccessDecision $decision): Response
     {
+        request()->attributes->set(CommunitySlotRenderer::LOCKED, true);
+
         // The template gets no pages even if it asks for them.
         $chapter->setRelation('pages', $chapter->newCollection());
 

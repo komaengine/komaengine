@@ -3,16 +3,16 @@
 namespace App\Media\Migration;
 
 use App\Engine\Settings\Settings;
-use App\Jobs\ImportSeriesArchive;
 use App\Media\MediaStorage;
 use App\Media\ReferencedMedia;
 use App\Media\StorageMarker;
+use App\Media\Watermark\LibraryMarker;
+use App\Media\Watermark\WatermarkRun;
 use App\Models\SeriesArchiveImport;
 use App\Recovery\MediaKeys;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use ReflectionClass;
 use RuntimeException;
 use Throwable;
 
@@ -97,6 +97,7 @@ class MediaMigrator
      */
     public function plan(string $direction): array
     {
+        $this->refuseWhileMarking();
         $previous = MediaMigrationState::current();
         if ($previous !== null && ! $previous->finished()) {
             throw $this->unfinished($previous);
@@ -112,6 +113,7 @@ class MediaMigrator
     public function start(string $direction, ?float $until = null): MediaMigrationState
     {
         return $this->locked(function () use ($direction, $until): MediaMigrationState {
+            $this->refuseWhileMarking();
             $previous = MediaMigrationState::current();
             if ($previous !== null && ! $previous->finished()) {
                 throw $this->unfinished($previous);
@@ -254,6 +256,12 @@ class MediaMigrator
                 return $result;
             }
 
+            // Deleted or marked anew since the move: there is no copy to compare.
+            $there = [];
+            foreach ($this->listed($target, 'media disk') as $key => $_) {
+                $there[$key] = true;
+            }
+
             $this->until = $until;
             $batch = [];
             $flush = function () use (&$batch, &$result, $source, $entries): void {
@@ -272,6 +280,11 @@ class MediaMigrator
                 if ($this->outOfTime()) {
                     $result['complete'] = false;
                     break;
+                }
+                if (! isset($there[$key])) {
+                    $result['skipped'][] = $key;
+
+                    continue;
                 }
                 [$copyBytes, $copyHash] = $this->storageCall(fn () => $target->hash($key), $target, 'media disk', 'read', $key);
                 if ($copyBytes !== $entries[$key][0] || ! hash_equals($entries[$key][1], $copyHash)) {
@@ -942,6 +955,7 @@ class MediaMigrator
     public function whileIdle(callable $callback): mixed
     {
         return $this->locked(function () use ($callback): mixed {
+            $this->refuseWhileMarking();
             $previous = MediaMigrationState::current();
             if ($previous !== null && ! $previous->finished()) {
                 throw $this->unfinished($previous);
@@ -952,6 +966,14 @@ class MediaMigrator
 
             return $callback();
         });
+    }
+
+    /** Only a new move waits for it: one already begun keeps a watermark run from starting. */
+    private function refuseWhileMarking(): void
+    {
+        if (LibraryMarker::atWork()) {
+            throw new MediaMigrationFailed('watermark_running', WatermarkRun::REFUSAL);
+        }
     }
 
     /**
@@ -1034,18 +1056,9 @@ class MediaMigrator
         }
     }
 
-    /**
-     * Whether an archive import is running now. One not updated for longer
-     * than the job's timeout is a dead worker's, as ArchiveTempCleaner holds.
-     */
     protected function importRunning(): bool
     {
-        $timeout = (int) (new ReflectionClass(ImportSeriesArchive::class))->getDefaultProperties()['timeout'];
-
-        return SeriesArchiveImport::query()
-            ->whereIn('status', [SeriesArchiveImport::STATUS_VALIDATING, SeriesArchiveImport::STATUS_IMPORTING])
-            ->where('updated_at', '>=', now()->subSeconds($timeout + 60))
-            ->exists();
+        return SeriesArchiveImport::anyRunning();
     }
 
     /** Asks every queue worker to exit after its job; Docker, systemd, and cron start fresh ones. */

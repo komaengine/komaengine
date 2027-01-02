@@ -5,6 +5,7 @@ namespace App\Publishing;
 use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Series;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -20,14 +21,14 @@ class BulkChapterUploadService
      * @param  array<int, array<string, mixed>>  $chapters
      * @return array<int, Chapter>
      */
-    public function store(Series $series, array $chapters): array
+    public function store(Series $series, array $chapters, ?User $uploader = null): array
     {
         app(MediaWriteFreeze::class)->assertWritable();
 
         $createdDirectories = [];
 
         try {
-            return DB::transaction(function () use ($series, $chapters, &$createdDirectories) {
+            return DB::transaction(function () use ($series, $chapters, $uploader, &$createdDirectories) {
                 $created = [];
 
                 foreach ($chapters as $attributes) {
@@ -41,20 +42,26 @@ class BulkChapterUploadService
                         ],
                         $attributes['pages'],
                         false,
+                        null,
+                        $uploader,
+                        watermark: false,
                     );
 
                     $createdDirectories[] = "pages/{$series->id}/{$chapter->id}";
                     $created[] = $chapter;
                 }
 
+                $this->chapterUploads->addWatermark($created);
+
                 // Published last, so a plugin never announces a chapter that
                 // goes away because a later one in the batch failed.
                 foreach (array_values($chapters) as $index => $attributes) {
-                    if (($attributes['publish_at'] ?? null) !== null) {
-                        $created[$index]->scheduleFor($attributes['publish_at']);
-                    } elseif ($attributes['publish']) {
-                        $created[$index]->publish();
-                    }
+                    $created[$index] = $this->chapterUploads->publishOrSubmit(
+                        $created[$index],
+                        (bool) $attributes['publish'],
+                        $attributes['publish_at'] ?? null,
+                        $uploader,
+                    );
                 }
 
                 return $created;

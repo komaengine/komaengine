@@ -31,5 +31,5 @@
         </section>
         <aside class="series-notes" aria-labelledby="about-heading"><p class="eyebrow">Series notes</p><h2 id="about-heading">Synopsis</h2>@if ($series->synopsis)<p>{{ $series->synopsis }}</p>@else<p class="muted-copy">No synopsis has been added for this series.</p>@endif<dl><div><dt>Author</dt><dd>{{ $series->author ?: 'Unknown' }}</dd></div><div><dt>Artist</dt><dd>{{ $series->artist ?: ($series->author ?: 'Unknown') }}</dd></div>@if ($series->year)<div><dt>Year</dt><dd>{{ $series->year }}</dd></div>@endif @if ($series->publication_date)<div><dt>Published</dt><dd>{{ $series->publication_date->format('Y-m-d') }}</dd></div>@endif @if ($series->work_format)<div><dt>Format</dt><dd>{{ \Illuminate\Support\Str::headline($series->work_format) }}</dd></div>@endif @if ($series->franchises)<div><dt>Franchise</dt><dd>{{ implode(', ', $series->franchises) }}</dd></div>@endif @if ($series->characters)<div><dt>Characters</dt><dd>{{ implode(', ', $series->characters) }}</dd></div>@endif</dl></aside>
     </div>
-    <div class="sm-page">@include('theme::partials.comments', ['series' => $series, 'chapter' => null, 'comments' => $comments])</div>
+    <div class="sm-page"><x-community-slot zone="series" />@include('theme::partials.comments', ['series' => $series, 'chapter' => null, 'comments' => $comments])</div>
 @endsection

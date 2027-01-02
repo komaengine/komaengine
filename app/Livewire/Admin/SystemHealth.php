@@ -13,9 +13,14 @@ use App\Engine\Updates\UpdateCheck;
 use App\Engine\Updates\UpdateState;
 use App\Media\MediaStorage;
 use App\Media\Migration\MediaMigrationRunner;
+use App\Media\Watermark\Mark;
+use App\Media\Watermark\PageStamper;
+use App\Media\Watermark\Watermark;
+use App\Support\TrustedProxies;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 use Throwable;
@@ -119,6 +124,7 @@ class SystemHealth extends Component
         $background = $this->background();
         $php = $this->phpLimits();
         $disk = $this->disk();
+        $watermark = $this->watermark(storageReady: $media === null || $media->ready);
         $testKeys = app(TrustedKeys::class)->usingTestKeys();
         $testFeed = TestUpdateFeed::url();
 
@@ -129,7 +135,8 @@ class SystemHealth extends Component
             + (int) $background['scheduler_stale']
             + (int) $background['queue_stale']
             + count(array_filter($php, fn (array $limit) => ! $limit['ok']))
-            + (int) ($disk['low'] ?? false);
+            + (int) ($disk['low'] ?? false)
+            + (int) ($watermark['problem'] !== null);
 
         return view('livewire.admin.system-health', [
             'checks' => $checks,
@@ -138,6 +145,7 @@ class SystemHealth extends Component
             'php' => $php,
             'phpVersion' => PHP_VERSION,
             'disk' => $disk,
+            'watermark' => $watermark,
             'release' => BuildIdentity::forThisSite(),
             'testKeys' => $testKeys,
             'testFeed' => $testFeed,
@@ -147,6 +155,7 @@ class SystemHealth extends Component
             'docsUrl' => rtrim((string) config('koma.docs_url'), '/'),
             'staleMinutes' => self::STALE_AFTER_MINUTES,
             'mediaMove' => $this->mediaMove(),
+            'visit' => TrustedProxies::seen(request()),
         ]);
     }
 
@@ -283,6 +292,43 @@ class SystemHealth extends Component
             'k' => $number * 1024,
             default => $number,
         };
+    }
+
+    /**
+     * Whether new pages get a watermark, and whether this server can add it.
+     * The logo is not looked for in a bucket that does not answer: that would
+     * take many seconds, and the storage check already says so.
+     *
+     * @return array{on: bool, kind: ?string, problem: ?string, unchecked: bool, can: string}
+     */
+    private function watermark(bool $storageReady): array
+    {
+        $watermark = app(Watermark::class);
+        $stamper = app(PageStamper::class);
+        $mark = $watermark->mark();
+        $problem = match (true) {
+            ! $watermark->isOn() => null,
+            $mark === null => 'Its logo or text is missing. Set it again.',
+            default => $stamper->problemWith($mark->kind),
+        };
+        $unchecked = false;
+
+        if ($problem === null && $mark?->kind === Mark::LOGO) {
+            $found = $storageReady ? rescue(fn (): bool => Storage::disk('media')->exists($mark->content), report: false) : null;
+            $unchecked = $found === null;
+            $problem = $found === false ? 'The watermark logo is missing. Upload it again.' : null;
+        }
+
+        return [
+            'on' => $watermark->isOn(),
+            'kind' => $mark?->kind,
+            'problem' => $problem,
+            'unchecked' => $unchecked,
+            'can' => $stamper->problemWith(Mark::LOGO)
+                ?? ($stamper->problemWith(Mark::TEXT) === null
+                    ? 'This server can draw a logo or text.'
+                    : 'This server can draw a logo, but not text: PHP\'s GD extension has no FreeType.'),
+        ];
     }
 
     /**

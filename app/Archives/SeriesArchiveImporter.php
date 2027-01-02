@@ -3,15 +3,21 @@
 namespace App\Archives;
 
 use App\Engine\Settings\Settings;
+use App\Jobs\MarkLatePages;
 use App\Media\PreparedCover;
 use App\Media\SeriesCoverService;
+use App\Media\Watermark\PageMarker;
+use App\Media\Watermark\Watermark;
 use App\Models\Chapter;
+use App\Models\ChapterHistoryEntry;
 use App\Models\Comment;
 use App\Models\Genre;
 use App\Models\Page;
 use App\Models\Series;
 use App\Models\Tag;
+use App\Publishing\ChapterHistory;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +26,9 @@ use Throwable;
 
 class SeriesArchiveImporter
 {
+    /** No marks are added later than this into an import; its queue job has an hour for everything. */
+    protected int $watermarkSeconds = 2400;
+
     /** @var array<string, string> */
     private const IMAGE_EXTENSIONS = [
         'image/jpeg' => 'jpg',
@@ -31,6 +40,9 @@ class SeriesArchiveImporter
         protected KomaArchiveInspector $inspector,
         protected ArchiveMediaStore $media,
         protected SeriesCoverService $covers,
+        protected Watermark $watermark,
+        protected PageMarker $marker,
+        protected ChapterHistory $history,
     ) {}
 
     /**
@@ -59,6 +71,7 @@ class SeriesArchiveImporter
             throw new ArchiveConflictException('Replacement requires an explicitly selected series and confirmation.');
         }
 
+        $watermarkUntil = microtime(true) + $this->watermarkSeconds;
         $this->progress($progress, 5, 'Validating', 'Opening the archive safely.');
         $validated = $this->inspector->inspect($archivePath, $progress);
         $importToken = (string) Str::uuid();
@@ -89,6 +102,7 @@ class SeriesArchiveImporter
                     $counts['media'],
                     $progress,
                 );
+                $pageFiles = $this->pageFiles($validated, $manifest['series'], $storedMedia, $watermarkUntil, $progress);
                 $coverAttributes = $this->coverAttributes($manifest['series'], $storedMedia);
 
                 if ($manifest['series']['cover'] === null && $manifest['series']['cover_thumbnail'] === null) {
@@ -107,7 +121,7 @@ class SeriesArchiveImporter
                     $manifest,
                     $conflictPolicy,
                     $replacementSeriesId,
-                    $storedMedia,
+                    $pageFiles,
                     $coverAttributes,
                     $sourceMetadata,
                     $counts,
@@ -128,7 +142,12 @@ class SeriesArchiveImporter
                     $existing = collect();
 
                     if ($replacement !== null) {
-                        $replacement->load('chapters.pages');
+                        // Locked, or a page marked meanwhile would leave a file
+                        // behind; chapters first, as whoever edits a page locks them.
+                        $replacement->load([
+                            'chapters' => fn (HasMany $chapters) => $chapters->lockForUpdate(),
+                            'chapters.pages' => fn (HasMany $pages) => $pages->lockForUpdate(),
+                        ]);
                         $oldMediaPaths = $this->seriesMediaPaths($replacement);
                         $existing = $replacement->chapters->keyBy(fn (Chapter $chapter): string => $this->numberKey($chapter->number));
                     }
@@ -156,7 +175,7 @@ class SeriesArchiveImporter
                             $this->createPage(
                                 $chapter,
                                 $pageManifest,
-                                $storedMedia[$pageManifest['archive_path']],
+                                $pageFiles[$pageManifest['archive_path']],
                             );
                         }
                     }
@@ -201,6 +220,11 @@ class SeriesArchiveImporter
                 } catch (Throwable $cleanupError) {
                     report($cleanupError);
                 }
+            }
+
+            if ($this->watermark->mark() !== null) {
+                MarkLatePages::onceSaved(Page::query()->whereNull('mark')
+                    ->whereIn('chapter_id', $series->chapters()->select('chapters.id'))->pluck('id'));
             }
 
             $this->progress($progress, 100, 'Completed', "Imported {$series->title} successfully.");
@@ -296,6 +320,34 @@ class SeriesArchiveImporter
         }
 
         return $stored;
+    }
+
+    /**
+     * The file columns of each page, with a marked copy beside it when the site
+     * has a watermark. The archive's own bytes stay the original.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @param  array<string, string>  $storedMedia
+     * @param  null|callable(int, string, string): void  $progress
+     * @return array<string, array<string, int|string|null>> by archive path
+     */
+    protected function pageFiles(ValidatedArchive $archive, array $manifest, array $storedMedia, float $until, ?callable $progress): array
+    {
+        $pages = array_merge(...array_column($manifest['chapters'], 'pages'));
+        $originals = [];
+
+        foreach ($pages as $page) {
+            $source = $page['archive_path'];
+            $originals[$source] = [
+                $storedMedia[$source],
+                $page['bytes'],
+                fn (): string => (string) file_get_contents($archive->stagedPath($source)),
+            ];
+        }
+
+        return $this->marker->newPages($originals, $this->watermark->mark(), $until, fn (int $page) => $this->progress(
+            $progress, 92, 'Importing', "Adding the watermark: page {$page} of ".count($pages).'.',
+        ));
     }
 
     /**
@@ -465,6 +517,7 @@ class SeriesArchiveImporter
     /** @param array<string, mixed> $manifest */
     protected function saveChapter(Chapter $chapter, Series $series, array $manifest): void
     {
+        $before = $chapter->exists ? $chapter->status : null;
         $chapter->timestamps = false;
         $chapter->forceFill([
             'series_id' => $series->id,
@@ -477,8 +530,19 @@ class SeriesArchiveImporter
             'views' => $manifest['views'],
             'created_at' => $this->timestamp($manifest['created_at']),
             'updated_at' => $this->timestamp($manifest['updated_at']),
+            ...($manifest['status'] === Chapter::STATUS_DRAFT ? [] : Chapter::NOT_IN_REVIEW),
         ]);
         $chapter->saveQuietly();
+
+        // A chapter that was here already keeps its uploader, and its history
+        // says what they may still do with it.
+        if ($before !== null && $before !== $chapter->status) {
+            $this->history->record($chapter, match ($chapter->status) {
+                Chapter::STATUS_PUBLISHED => ChapterHistoryEntry::PUBLISHED,
+                Chapter::STATUS_SCHEDULED => ChapterHistoryEntry::SCHEDULED,
+                default => ChapterHistoryEntry::UNPUBLISHED,
+            }, null);
+        }
     }
 
     /**
@@ -506,21 +570,23 @@ class SeriesArchiveImporter
         return number_format((float) $number, 2, '.', '');
     }
 
-    /** @param array<string, mixed> $manifest */
+    /**
+     * @param  array<string, mixed>  $manifest
+     * @param  array<string, int|string|null>  $files
+     */
     protected function createPage(
         Chapter $chapter,
         array $manifest,
-        string $destination,
+        array $files,
     ): Page {
         $page = new Page;
         $page->timestamps = false;
         $page->forceFill([
             'chapter_id' => $chapter->id,
             'sort_order' => $manifest['sort_order'],
-            'image_path' => $destination,
             'width' => $manifest['width'],
             'height' => $manifest['height'],
-            'file_size' => $manifest['bytes'],
+            ...$files,
             'created_at' => $this->timestamp($manifest['created_at']),
             'updated_at' => $this->timestamp($manifest['updated_at']),
         ]);
@@ -546,7 +612,7 @@ class SeriesArchiveImporter
     {
         return array_values(array_filter(array_merge(
             [$series->cover_path, $series->cover_thumbnail_path],
-            $series->chapters->flatMap(fn (Chapter $chapter) => $chapter->pages->pluck('image_path'))->all(),
+            $series->chapters->flatMap(fn (Chapter $chapter) => $chapter->pages->flatMap->files())->all(),
         )));
     }
 

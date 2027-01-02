@@ -141,8 +141,12 @@ function seedMigrationMedia(int $pages = 6): array
     for ($number = 1; $number <= $pages; $number++) {
         $key = sprintf('pages/%d/%d/%03d.webp', $series->id, $chapter->id, $number);
         $media[$key] = "page-{$number}-".random_bytes(100 + $number);
-        $chapter->pages()->create(['image_path' => $key, 'sort_order' => $number]);
+        $page = $chapter->pages()->create(['image_path' => $key, 'sort_order' => $number]);
     }
+    // The last page carries a watermark, so it has two files.
+    $marked = dirname($key).'/marked/'.basename($key, '.webp').'-abcdefghijkl.webp';
+    $media[$marked] = 'marked-'.random_bytes(90);
+    $page->forceFill(['image_path' => $marked, 'clean_path' => $key, 'clean_size' => strlen($media[$key]), 'mark' => str_repeat('0', 16)])->save();
     app(Settings::class)->set('branding_logo', ['path' => 'branding/logo-'.str_repeat('a', 32).'.png', 'width' => 10, 'height' => 10, 'mime' => 'image/png']);
 
     foreach ($media as $key => $bytes) {
@@ -224,7 +228,7 @@ describe('local to bucket', function () {
             ->and($state->phase())->toBe('switch')
             ->and($state->get('waiting'))->toBeTrue()
             ->and($state->get('objects'))->toBe(count($media))
-            ->and($state->get('references'))->toBe(9)
+            ->and($state->get('references'))->toBe(10)
             ->and($state->get('missing_references'))->toBe(0)
             ->and(app(MediaWriteFreeze::class)->active())->toBeTrue()
             ->and(migrationHashes('bucket'))->toBe(expectedHashes($media))
@@ -273,6 +277,20 @@ describe('local to bucket', function () {
             ->and(MediaMigrationState::current()->get('pruned'))->toBe(count($media));
     });
 
+    test('a file deleted since the move does not stop the old copy from being pruned', function () {
+        $media = seedMigrationMedia();
+        migrateMedia(['--to' => 'bucket']);
+        switchMigrationMedia('bucket');
+        migrateMedia(['--finish' => true]);
+        Storage::disk('media')->delete('covers/0a1b2c/cover.webp');
+
+        [$status, $result] = migrateMedia(['--prune-source' => true, '--confirm-prune' => true]);
+        expect($status)->toBe(0)
+            ->and($result['prune']['removed'])->toBe(count($media) - 1)
+            ->and($result['prune']['skipped'])->toBe(['covers/0a1b2c/cover.webp'])
+            ->and(array_keys(migrationHashes('local')))->toBe(['covers/0a1b2c/cover.webp']);
+    });
+
     test('prints the switch steps and the abort path for an operator', function () {
         seedMigrationMedia(2);
 
@@ -299,7 +317,7 @@ describe('local to bucket', function () {
             ->and($result['plan']['bytes'])->toBe($bytes)
             ->and($result['plan']['bucket_download_bytes'])->toBe(2 * $bytes)
             ->and($result['plan']['target_state'])->toBe('empty')
-            ->and($result['plan']['references'])->toBe(9)
+            ->and($result['plan']['references'])->toBe(10)
             ->and(MediaMigrationState::current())->toBeNull()
             ->and($this->bucket->objects)->toBe([])
             ->and(array_values(array_unique($this->bucket->operations)))->toBe(['ListObjectsV2', 'GetObject'])

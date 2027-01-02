@@ -8,10 +8,12 @@ use App\Media\ImageProcessor;
 use App\Media\Migration\MediaWritesFrozen;
 use App\Models\Chapter;
 use App\Models\Series;
+use App\Publishing\ChapterReview;
 use App\Publishing\ChapterUploadService;
 use App\Publishing\PageUploadRules;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Layout;
@@ -204,6 +206,18 @@ class Uploader extends Component
         $this->saveChapter(Chapter::STATUS_SCHEDULED);
     }
 
+    /** The button for people whose chapters wait for an editor; the time is optional. */
+    public function submitForReview(): void
+    {
+        if (app(ChapterReview::class)->mayPublish(Auth::user())) {
+            $this->addError('pages', 'This site no longer reviews your chapters. Choose Publish, Schedule, or Save as draft.');
+
+            return;
+        }
+
+        $this->saveChapter(filled($this->publishAt) ? Chapter::STATUS_SCHEDULED : Chapter::STATUS_PUBLISHED);
+    }
+
     protected function saveChapter(string $publicationStatus): void
     {
         if ($this->finalizing) {
@@ -258,6 +272,7 @@ class Uploader extends Component
                 $this->pages,
                 $publicationStatus === Chapter::STATUS_PUBLISHED,
                 $publishAt,
+                Auth::user(),
             );
         } catch (UniqueConstraintViolationException) {
             $this->finalizing = false;
@@ -293,17 +308,17 @@ class Uploader extends Component
         $this->pages = [];
         $this->pageSequences = [];
 
-        session()->flash('status', match ($publicationStatus) {
-            Chapter::STATUS_PUBLISHED => "Chapter {$chapter->displayNumber()} published to {$series->title}.",
-            Chapter::STATUS_SCHEDULED => "Chapter {$chapter->displayNumber()} scheduled for {$chapter->published_at->timezone(config('app.timezone'))->format('M j, Y g:i A')}.",
+        // The upload service decides, so this reads what it did, not what was asked.
+        session()->flash('status', match (true) {
+            $chapter->review_state === Chapter::REVIEW_SUBMITTED => "Chapter {$chapter->displayNumber()} sent for review. Readers see it once an editor approves it.",
+            $chapter->isScheduled() => "Chapter {$chapter->displayNumber()} scheduled for {$chapter->published_at->timezone(config('app.timezone'))->format('M j, Y g:i A')}.",
+            $chapter->isPublished() => "Chapter {$chapter->displayNumber()} published to {$series->title}.",
             default => "Chapter {$chapter->displayNumber()} saved as a draft.",
         });
 
         // The series editor is closed to someone who may only upload.
         $this->redirect(
-            Gate::allows('edit_series')
-                ? route('admin.series.edit', $series)
-                : route('admin.upload', ['series' => $series->id]),
+            Gate::allows('edit_series') ? route('admin.series.edit', $series) : route('admin.uploads'),
             navigate: true,
         );
     }
@@ -381,6 +396,7 @@ class Uploader extends Component
         return view('livewire.admin.uploader', [
             'seriesList' => Series::orderBy('title')->get(['id', 'title']),
             'imageCapabilities' => app(ImageProcessor::class)->capabilities(),
+            'mayPublish' => app(ChapterReview::class)->mayPublish(Auth::user()),
             'maxTransferBytes' => min(array_filter([
                 max((int) config('koma.uploads.page_max_kb', 20480), (int) config('koma.uploads.page_temporary_max_kb', 25600)) * 1024,
                 ArchiveUploadLimits::parseIniBytes(ini_get('upload_max_filesize')),

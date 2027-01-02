@@ -53,6 +53,8 @@
         @endif
     </section>
 
+    <x-community-slot zone="home" />
+
     <section class="section">
         <div class="section-head">
             <h2>Popular right now</h2>

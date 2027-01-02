@@ -18,15 +18,19 @@ pest()->extend(Tests\TestCase::class)
 // Bucket prefixes and path-less disks from Tests\Support\Buckets never
 // outlive the test that made them.
 uses()->afterEach(fn () => Tests\Support\Buckets::cleanUp())
-    ->in('Feature', '../extensions/plugins/premium-chapters/tests');
+    ->in('Feature', '../extensions/plugins/koma-ads/tests', '../extensions/plugins/premium-chapters/tests');
 
-// Premium Chapters reaches sites only through the directory, so its tests
-// find it where an installed extension lives, never among the bundled
-// plugins. They read the module in place and install nothing there.
+// Koma Ads and Premium Chapters reach sites only through the directory, so
+// their tests find them where an installed extension lives, never among the
+// bundled plugins. They read each plugin in place and install nothing there.
 uses()->beforeEach(function () {
     config(['koma.paths.installed_plugins' => base_path('extensions/plugins')]);
+    // Koma Ads needs 1.5.0, which VERSION does not say until that release is cut.
+    if (version_compare(config('koma.version'), '1.5.0', '<')) {
+        config(['koma.version' => '1.5.0']);
+    }
     app()->forgetInstance(App\Engine\Plugins\PluginManager::class);
-})->in('../extensions/plugins/premium-chapters/tests');
+})->in('../extensions/plugins/koma-ads/tests', '../extensions/plugins/premium-chapters/tests');
 
 /*
 |--------------------------------------------------------------------------

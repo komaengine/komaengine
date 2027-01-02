@@ -17,8 +17,11 @@ use UnexpectedValueException;
  * `chapter.access` filter that lets plugins restrict it further.
  *
  * Core denies a chapter that is not published, except that page media stays
- * visible to anyone who can edit series, for the admin page manager's
- * previews. Only when core allows does each `chapter.access` callback run,
+ * visible to anyone who can edit series, and to whoever uploaded it while it
+ * is their own draft, for the admin page manager and the preview. An
+ * uploader's own draft ends there: callbacks restrict readers, so a chapter
+ * with a price does not hide it from the person who uploaded it. Otherwise,
+ * only when core allows does each `chapter.access` callback run,
  * one at a time in priority order. A callback may deny, with its own message
  * for the locked page; the first denial stops the chain, so no later callback
  * can reopen or reword it. A callback that throws or returns anything but a
@@ -52,7 +55,8 @@ class ChapterAccess
         }
 
         $editorPreview = $context === self::MEDIA && $viewer?->can('edit_series');
-        if (! $chapter->isPublished() && ! $editorPreview) {
+        $ownDraft = $context === self::MEDIA && ! $editorPreview && $chapter->isDraftOf($viewer);
+        if (! $chapter->isPublished() && ! $editorPreview && ! $ownDraft) {
             return ChapterAccessDecision::denial(ChapterAccessDecision::UNPUBLISHED, ChapterAccessDecision::CORE);
         }
 
@@ -64,6 +68,10 @@ class ChapterAccess
         }
 
         $allowed = ChapterAccessDecision::allow();
+
+        if ($ownDraft) {
+            return $allowed;
+        }
 
         foreach ($this->hooks->filterCallbacks(self::FILTER) as $callback) {
             try {

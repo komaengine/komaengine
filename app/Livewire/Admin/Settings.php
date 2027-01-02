@@ -21,7 +21,15 @@ use App\Media\Migration\MediaMigrationState;
 use App\Media\Migration\MediaMigrator;
 use App\Media\Migration\MediaWritesFrozen;
 use App\Media\StorageSwitchRefused;
+use App\Media\Watermark\Mark;
+use App\Media\Watermark\PageStamper;
+use App\Media\Watermark\Watermark;
+use App\Media\Watermark\WatermarkLogo;
+use App\Media\Watermark\WatermarkPreview;
+use App\Media\Watermark\WatermarkRun;
+use App\Models\Page;
 use App\Models\Series;
+use App\Publishing\ChapterReview;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
@@ -29,6 +37,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Spatie\Permission\Models\Role;
@@ -65,9 +74,13 @@ class Settings extends Component
     /** A site icon chosen on the Branding tab; stored as soon as it is picked. */
     public $iconUpload;
 
+    /** A watermark logo chosen on the media tab; stored as soon as it is picked. */
+    public $watermarkUpload;
+
     /**
-     * The result of the last logo or icon change, shown on the Branding tab.
-     * A session flash would show again on the next page load.
+     * The result of the last logo or icon change, shown on the Branding tab
+     * and in the Watermark panel. A session flash would show again on the next
+     * page load.
      */
     public ?string $brandingNotice = null;
 
@@ -186,6 +199,7 @@ class Settings extends Component
     {
         Gate::authorize('manage_settings');
 
+        $this->brandingNotice = null;
         $this->restoreHiddenValues($settings);
         $this->validate($this->rules(), [], $this->validationAttributes());
 
@@ -202,6 +216,11 @@ class Settings extends Component
         if ($this->tab === 'media' && ! $this->cdnAddressAccepted($settings)) {
             return;
         }
+
+        if ($this->tab === 'media' && ! $this->watermarkAccepted($settings)) {
+            return;
+        }
+        $markBefore = app(Watermark::class)->mark();
 
         $store = [];
         $secrets = SettingsSchema::secretKeys();
@@ -262,7 +281,9 @@ class Settings extends Component
             $this->addError('values.discourage_search_engines', 'The setting is saved, but public/robots.txt cannot be written and still says the opposite. Change or delete that file on the server.');
         }
 
-        session()->flash('status', SettingsSchema::tabs()[$this->tab].' settings saved.');
+        session()->flash('status', SettingsSchema::tabs()[$this->tab].' settings saved.'
+            .$this->watermarkChange($markBefore));
+        $this->dispatch('watermark-saved');
     }
 
     /**
@@ -729,6 +750,71 @@ class Settings extends Component
         $this->brandingNotice = 'Site icon removed. Browsers use the default icon again.';
     }
 
+    public function updatedWatermarkUpload(): void
+    {
+        $this->storeBranding('watermarkUpload', 'watermark logo', 16, fn () => app(WatermarkLogo::class)->store($this->watermarkUpload));
+        $this->dispatch('watermark-logo-changed');
+    }
+
+    /** A mark without its logo is no mark, so removing it also turns a logo watermark off. */
+    public function removeWatermarkLogo(SettingsStore $settings, WatermarkLogo $logo): void
+    {
+        Gate::authorize('manage_settings');
+
+        $this->brandingNotice = null;
+        $this->resetErrorBag('watermarkUpload');
+        $on = $settings->get(Watermark::KIND) === Mark::LOGO;
+
+        try {
+            $logo->remove();
+        } catch (MediaWritesFrozen $e) {
+            $this->addError('watermarkUpload', $e->getMessage());
+
+            return;
+        }
+
+        if ($on) {
+            $settings->set(Watermark::KIND, Watermark::OFF);
+            $this->values[Watermark::KIND] = Watermark::OFF;
+        }
+
+        $this->brandingNotice = 'Watermark logo removed.'.($on ? ' The watermark is off.' : '');
+        $this->dispatch('watermark-logo-changed');
+    }
+
+    /**
+     * The mark in the form, saved or not, on one of the site's pages.
+     *
+     * @return array{image: string, caption: string}|array{problem: string}
+     */
+    #[Renderless]
+    public function previewWatermark(SettingsStore $settings, WatermarkPreview $preview): array
+    {
+        Gate::authorize('manage_settings');
+
+        $keys = array_flip(array_map(fn (string $key) => 'values.'.$key, self::watermarkKeys()));
+        $validator = Validator::make(
+            ['values' => $this->values], array_intersect_key($this->rules(), $keys), [], $this->validationAttributes(),
+        );
+        $problem = $validator->errors()->first() ?: (string) (array_values($this->watermarkProblems($settings))[0] ?? '');
+
+        if ($problem !== '') {
+            return ['problem' => $problem];
+        }
+
+        try {
+            $mark = $this->watermarkInForm($settings);
+
+            return $mark === null ? ['problem' => 'The watermark is off.'] : $preview->of($mark, auth()->user());
+        } catch (ImageProcessingException $exception) {
+            return ['problem' => $exception->getMessage()];
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return ['problem' => 'The preview could not be made.'];
+        }
+    }
+
     /** @param  callable(SiteBranding): void  $store */
     protected function storeBranding(string $property, string $label, int $minSide, callable $store): void
     {
@@ -946,6 +1032,114 @@ class Settings extends Component
         return ($config['driver'] ?? null) === MediaStorage::S3;
     }
 
+    /** @return list<string> the fields the Watermark panel renders */
+    protected static function watermarkKeys(): array
+    {
+        return array_keys(array_filter(SettingsSchema::fields(), fn ($field) => ($field['panel'] ?? null) === 'watermark'));
+    }
+
+    /** The mark the form describes, with the logo that is stored. */
+    protected function watermarkInForm(SettingsStore $settings): ?Mark
+    {
+        return Watermark::describedBy([Watermark::LOGO => $settings->get(Watermark::LOGO)] + $this->values);
+    }
+
+    /**
+     * Why the watermark in the form cannot be used, by field.
+     *
+     * @return array<string, string>
+     */
+    protected function watermarkProblems(SettingsStore $settings): array
+    {
+        $kind = $this->values[Watermark::KIND] ?? Watermark::OFF;
+
+        if ($kind === Watermark::OFF) {
+            return [];
+        }
+
+        $mark = $this->watermarkInForm($settings);
+
+        if ($mark === null) {
+            return $kind === Mark::LOGO
+                ? ['watermarkUpload' => 'Upload a logo for the watermark first.']
+                : ['values.'.Watermark::TEXT => 'Enter the text for the watermark.'];
+        }
+
+        $stamper = app(PageStamper::class);
+
+        if (($problem = $stamper->problemWith($kind)) !== null) {
+            return ['values.'.Watermark::KIND => $problem];
+        }
+
+        $missing = $kind === Mark::TEXT ? $stamper->missingCharacters($mark->content) : [];
+
+        return $missing === [] ? [] : [
+            'values.'.Watermark::TEXT => 'The watermark font does not have '.implode(' ', $missing).'. Use other characters, or a logo.',
+        ];
+    }
+
+    /**
+     * Whether the watermark in the form can be used, with the reason in the
+     * error bag when it cannot. One that did not change is not checked, so a
+     * server that has lost an extension can still save its upload limits.
+     */
+    protected function watermarkAccepted(SettingsStore $settings): bool
+    {
+        $this->values[Watermark::TEXT] = Watermark::tidyText((string) ($this->values[Watermark::TEXT] ?? ''));
+
+        if ($settings->get(Watermark::KIND, Watermark::OFF) === $this->values[Watermark::KIND]
+            && app(Watermark::class)->mark()?->fingerprint() === $this->watermarkInForm($settings)?->fingerprint()) {
+            return true;
+        }
+
+        $problems = $this->watermarkProblems($settings);
+        foreach ($problems as $field => $message) {
+            $this->addError($field, $message);
+        }
+
+        return $problems === [];
+    }
+
+    /** What a save that changed the watermark means for new and existing pages. */
+    protected function watermarkChange(?Mark $before): string
+    {
+        $after = app(Watermark::class)->mark();
+
+        if ($before?->fingerprint() === $after?->fingerprint()) {
+            return '';
+        }
+
+        $pages = Page::query()->count();
+        $run = WatermarkRun::current();
+        $existing = match (true) {
+            $pages === 0 => '',
+            $after !== null && $run?->unfinished() && $run->get('action') === WatermarkRun::APPLY => ' Adding it to the pages already on this site starts again with this one'
+                .($run->is(WatermarkRun::RUNNING) && ! $run->stalled() ? '.' : ', once you resume it.'),
+            $pages === 1 => ' The page already on this site stays as it is until you change it below.',
+            default => ' The '.number_format($pages).' pages already on this site stay as they are until you change them below.',
+        };
+
+        return match (true) {
+            $after === null => ' New pages no longer get a watermark.',
+            $before === null => ' New pages now get the watermark.',
+            default => ' New pages now get the changed watermark.',
+        }.$existing;
+    }
+
+    /**
+     * The Watermark panel: what this server can draw, and the stored logo.
+     *
+     * @return array<string, mixed>
+     */
+    protected function watermarkInfo(): array
+    {
+        return [
+            'problem' => app(PageStamper::class)->problemWith(Mark::LOGO),
+            'text_problem' => app(PageStamper::class)->problemWith(Mark::TEXT),
+            'logo' => app(WatermarkLogo::class)->stored(),
+        ];
+    }
+
     /** Counts one storage check against the administrator's minute. */
     protected function storageCheckAllowed(): bool
     {
@@ -1068,7 +1262,9 @@ class Settings extends Component
             'tabs' => SettingsSchema::tabs(),
             'sections' => $sections,
             'dependencyKeys' => SettingsSchema::dependencyKeys(),
+            'waitingForReview' => $this->tab === 'publishing' ? app(ChapterReview::class)->waitingCount() : 0,
             'storage' => $this->tab === 'media' ? $this->storageInfo() : null,
+            'watermark' => $this->tab === 'media' ? $this->watermarkInfo() : null,
             'branding' => $this->tab === 'branding' ? [
                 'logo' => app(SiteBranding::class)->logo(cdn: false),
                 'icon' => app(SiteBranding::class)->icon(cdn: false),
@@ -1085,7 +1281,9 @@ class Settings extends Component
      */
     protected function storageInfo(): array
     {
-        $used = (int) \App\Models\Page::query()->sum('file_size')
+        $used = (int) Page::query()->sum('file_size')
+            // The originals of pages with a watermark.
+            + (int) Page::query()->sum('clean_size')
             + (int) Series::query()->sum('cover_file_size')
             + (int) Series::query()->sum('cover_thumbnail_file_size');
 
@@ -1169,10 +1367,8 @@ class Settings extends Component
         $worker = null;
         $waited = null;
         if ($this->migrationPlan !== null && $this->migrationPlan['ping_at'] !== null) {
-            $last = app(Heartbeats::class)->lastProcessedJob();
             $waited = now()->getTimestamp() - $this->migrationPlan['ping_at'];
-            $patience = config('koma.queue.via_scheduler') ? 75 : 20;
-            $worker = $last !== null && $last['at']->getTimestamp() >= $this->migrationPlan['ping_at'] ? true : ($waited < $patience ? null : false);
+            $worker = app(Heartbeats::class)->answeredSince($this->migrationPlan['ping_at']);
         }
 
         $active = $status !== null && in_array($status['activity'], ['queued', 'running', 'stalled'], true);

@@ -1,7 +1,8 @@
 # Image processing
 
 KomaEngine validates and decodes every new page and cover through the same GD
-pipeline. Existing stored media is not rewritten or migrated.
+pipeline. Existing stored media is not rewritten or migrated. A
+[watermark](watermark.md) is drawn on a copy of the stored page.
 
 ## Server capabilities
 
@@ -13,6 +14,8 @@ pipeline. Existing stored media is not rewritten or migrated.
   can retain its validated source bytes. Resizing WebP or generating WebP cover
   derivatives requires WebP encoding; the admin/API returns an actionable error
   instead of silently changing formats.
+- GD's WebP encoding is required for a [watermark](watermark.md), and its FreeType
+  support for a watermark of text.
 - PHP EXIF is optional. When present, JPEG orientation metadata is applied before
   resizing or cropping.
 

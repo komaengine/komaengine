@@ -26,7 +26,8 @@ test('a plugin is found in the directory, installed, and enabled', async ({ page
     await expect(page.getByTestId('directory-notice')).toContainText('It sends nothing about this site.');
     const card = page.getByTestId('directory-qa-reading-note');
     await expect(card.getByRole('heading', { name: 'QA Reading Note' })).toBeVisible();
-    await expect(card).toContainText('Koma >= 1.0.0');
+    // Add new lists only what this site can run, so cards name no requirements.
+    await expect(card).not.toContainText('Koma >=');
     await assertPageQuality(page, testInfo, runtimeFailures, 'plugins-add');
     // The keyboard check clicks the page's top-left corner, which is the admin
     // home link, so come back to Add new afterwards.

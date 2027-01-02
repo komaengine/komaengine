@@ -20,6 +20,9 @@ class AdminPanelPlugin implements Plugin
         $context->adminPage('overview', 'overview', OverviewPage::class, 'edit_series', 'Fixture Overview');
         $context->adminPage('settings', 'settings', SettingsPage::class, 'edit_series', 'Fixture Settings');
         $context->adminPage('report', 'reports/{period}', ReportPage::class, 'edit_series', 'Fixture Report');
+        $context->adminPage('shelf', 'shelf', SettingsPage::class, 'edit_series', 'Fixture Shelf');
+        $context->adminPage('rows', 'shelf/rows', SettingsPage::class, 'manage_settings', 'Fixture Rows');
+        $context->adminPage('row', 'shelf/rows/edit', SettingsPage::class, 'manage_settings', 'Fixture Row');
 
         Hook::addFilter('admin.menu', function (array $menu): array {
             $menu['system'][] = [
@@ -36,6 +39,16 @@ class AdminPanelPlugin implements Plugin
             foreach ($menu['primary'] as &$item) {
                 if ($item['route'] === 'admin.series.index') {
                     $item['children'][] = ['route' => 'admin.plugin.admin-panel.settings', 'label' => 'Fixture Settings', 'can' => 'edit_series'];
+                    $item['children'][] = [
+                        'route' => 'admin.plugin.admin-panel.shelf', 'label' => 'Fixture Shelf', 'can' => 'edit_series',
+                        'children' => [
+                            ['route' => 'admin.plugin.admin-panel.shelf', 'label' => 'Fixture Top Row', 'can' => 'edit_series'],
+                            // The editor of a row is not in the menu, and belongs to this item.
+                            ['route' => 'admin.plugin.admin-panel.rows', 'label' => 'Fixture Rows', 'can' => 'manage_settings', 'match' => ['admin.plugin.admin-panel.row', 'admin.dashboard'],
+                                'children' => [['route' => 'admin.plugin.admin-panel.overview', 'label' => 'Too Deep', 'can' => 'edit_series']]],
+                            ['route' => 'admin.dashboard', 'label' => 'Not A Shelf Page', 'can' => 'edit_series'],
+                        ],
+                    ];
                     $item['label'] = 'Renamed Series';
                 }
             }

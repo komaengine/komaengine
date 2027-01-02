@@ -38,6 +38,8 @@
             @else<div class="empty-state"><span aria-hidden="true">＋</span><strong>No chapters published yet.</strong><p>New releases will appear here automatically.</p></div>@endif
         </section>
 
+        <x-community-slot zone="home" />
+
         <section class="home-section" aria-labelledby="popular-heading">
             <header class="section-header"><div><p class="eyebrow">Reader attention</p><h2 id="popular-heading">Popular in the archive</h2></div></header>
             @if ($popular->isNotEmpty())

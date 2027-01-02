@@ -187,27 +187,37 @@
                     @error('chapterLanguage') <p class="mt-1 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
                 </div>
                 <div>
-                    <label class="mb-1.5 block text-[11.5px] font-bold uppercase tracking-wide text-muted">Schedule publication</label>
-                    <input type="datetime-local" wire:model="publishAt" min="{{ now()->addMinute()->format('Y-m-d\TH:i') }}" class="h-10 w-full rounded-[9px] border border-line px-2.5 text-[13px] outline-none focus:border-koma">
-                    <p class="mt-1 text-[11px] leading-4 text-faint">Uses {{ config('app.timezone') }} time. Scheduled chapters stay hidden until the publishing task runs.</p>
+                    <label for="upload-publish-at" class="mb-1.5 block text-[11.5px] font-bold uppercase tracking-wide text-muted">{{ $mayPublish ? 'Schedule publication' : 'Publish on (optional)' }}</label>
+                    <input id="upload-publish-at" type="datetime-local" wire:model="publishAt" min="{{ now()->addMinute()->format('Y-m-d\TH:i') }}" class="h-10 w-full rounded-[9px] border border-line px-2.5 text-[13px] outline-none focus:border-koma">
+                    <p class="mt-1 text-[11px] leading-4 text-faint">Uses {{ config('app.timezone') }} time. {{ $mayPublish ? 'Scheduled chapters stay hidden until the publishing task runs.' : 'The editor sees this time and makes the final choice.' }}</p>
                     @error('publishAt') <p class="mt-1 text-[12px] font-semibold text-koma">{{ $message }}</p> @enderror
                 </div>
             </div>
         </div>
 
         <div class="rounded-2xl border border-line bg-white p-[18px]">
-            <button type="button" x-on:click="beginSave('publish')" :disabled="cannotSave" class="mb-2 w-full rounded-[10px] bg-koma py-3 text-sm font-bold text-white hover:bg-koma-hover disabled:cursor-not-allowed disabled:opacity-50">
-                <span x-show="! saving || savingAction !== 'publish'">Publish chapter</span>
-                <span x-show="saving && savingAction === 'publish'">Publishing…</span>
-            </button>
-            <button type="button" x-on:click="beginSave('schedule')" :disabled="cannotSave" class="mb-2 w-full rounded-[10px] border border-line bg-white py-2.5 text-[13.5px] font-semibold hover:border-koma hover:text-koma disabled:cursor-not-allowed disabled:opacity-50">
-                <span x-show="! saving || savingAction !== 'schedule'">Schedule chapter</span>
-                <span x-show="saving && savingAction === 'schedule'">Scheduling…</span>
-            </button>
+            @if ($mayPublish)
+                <button type="button" x-on:click="beginSave('publish')" :disabled="cannotSave" class="mb-2 w-full rounded-[10px] bg-koma py-3 text-sm font-bold text-white hover:bg-koma-hover disabled:cursor-not-allowed disabled:opacity-50">
+                    <span x-show="! saving || savingAction !== 'publish'">Publish chapter</span>
+                    <span x-show="saving && savingAction === 'publish'">Publishing…</span>
+                </button>
+                <button type="button" x-on:click="beginSave('schedule')" :disabled="cannotSave" class="mb-2 w-full rounded-[10px] border border-line bg-white py-2.5 text-[13.5px] font-semibold hover:border-koma hover:text-koma disabled:cursor-not-allowed disabled:opacity-50">
+                    <span x-show="! saving || savingAction !== 'schedule'">Schedule chapter</span>
+                    <span x-show="saving && savingAction === 'schedule'">Scheduling…</span>
+                </button>
+            @else
+                <button type="button" x-on:click="beginSave('submitForReview')" :disabled="cannotSave" class="mb-2 w-full rounded-[10px] bg-koma py-3 text-sm font-bold text-white hover:bg-koma-hover disabled:cursor-not-allowed disabled:opacity-50">
+                    <span x-show="! saving || savingAction !== 'submitForReview'">Submit for review</span>
+                    <span x-show="saving && savingAction === 'submitForReview'">Submitting…</span>
+                </button>
+            @endif
             <button type="button" x-on:click="beginSave('saveDraft')" :disabled="cannotSave" class="w-full rounded-[10px] bg-paper py-2.5 text-[13.5px] font-semibold hover:bg-line disabled:cursor-not-allowed disabled:opacity-50">
                 <span x-show="! saving || savingAction !== 'saveDraft'">Save as draft</span>
                 <span x-show="saving && savingAction === 'saveDraft'">Saving draft…</span>
             </button>
+            @unless ($mayPublish)
+                <p class="mt-2 text-center text-[11.5px] leading-4 text-muted">An editor checks the chapter before readers see it.</p>
+            @endunless
             <p class="mt-2 text-center text-[10.5px] leading-4 text-faint" x-show="failedCount + clientFailures.length > 0">Resolve or dismiss failed files to enable final saving.</p>
         </div>
     </div>

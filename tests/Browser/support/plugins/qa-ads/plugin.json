@@ -1,0 +1,13 @@
+{
+    "name": "QA Ads",
+    "slug": "qa-ads",
+    "version": "1.0.0",
+    "description": "Browser QA fixture: fills every ad spot, and shows none to the QA member.",
+    "author": "Koma Engine Tests",
+    "requires": {
+        "koma": "0.1.0",
+        "php": "8.3.0"
+    },
+    "class": "KomaQa\\Ads\\QaAdsPlugin",
+    "entry": "qa-ads.php"
+}

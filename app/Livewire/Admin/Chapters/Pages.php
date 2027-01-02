@@ -9,8 +9,11 @@ use App\Models\Chapter;
 use App\Models\Page;
 use App\Models\Series;
 use App\Publishing\ChapterPageService;
+use App\Publishing\ChapterReview;
 use App\Publishing\PageUploadRules;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -30,8 +33,8 @@ class Pages extends Component
 
     public function mount(Series $series, Chapter $chapter): void
     {
-        Gate::authorize('edit_series');
         abort_unless((int) $chapter->series_id === (int) $series->id, 404);
+        Gate::authorize('open', $chapter);
 
         $this->series = $series;
         $this->chapter = $chapter;
@@ -39,7 +42,7 @@ class Pages extends Component
 
     public function movePage(int $pageId, string $direction): void
     {
-        $this->authorizeEditor();
+        Gate::authorize('change', $this->chapter);
 
         if (! in_array($direction, ['earlier', 'later'], true)) {
             return;
@@ -64,7 +67,7 @@ class Pages extends Component
 
     public function dropPage(int $pageId, int $targetPageId): void
     {
-        $this->authorizeEditor();
+        Gate::authorize('change', $this->chapter);
 
         if ($pageId === $targetPageId) {
             return;
@@ -88,7 +91,7 @@ class Pages extends Component
 
     public function replacePage(int $pageId): void
     {
-        $this->authorizeEditor();
+        Gate::authorize('change', $this->chapter);
         $page = $this->pageForId($pageId);
 
         $this->validate([
@@ -103,6 +106,7 @@ class Pages extends Component
                 $this->chapter,
                 $page,
                 $this->replacementFiles[$pageId],
+                Auth::user(),
             );
         } catch (ImageProcessingException $e) {
             if (! $e->clientFault) {
@@ -133,11 +137,11 @@ class Pages extends Component
 
     public function deletePage(int $pageId): void
     {
-        $this->authorizeEditor();
+        Gate::authorize('change', $this->chapter);
         $page = $this->pageForId($pageId);
 
         try {
-            app(ChapterPageService::class)->delete($this->chapter, $page);
+            app(ChapterPageService::class)->delete($this->chapter, $page, Auth::user());
         } catch (Throwable $e) {
             report($e);
             $this->addError('pageOrder', $e->getMessage());
@@ -149,9 +153,33 @@ class Pages extends Component
         session()->flash('status', 'Page deleted and chapter order normalized.');
     }
 
+    /** Take it back from review, so its pages can be changed again. */
+    public function withdraw(ChapterReview $review): void
+    {
+        Gate::authorize('open', $this->chapter);
+
+        try {
+            $this->chapter = $review->withdraw($this->chapter, Auth::user());
+        } catch (ValidationException $e) {
+            $message = $e->validator->errors()->first();
+
+            if (Gate::denies('open', $this->chapter->refresh())) {
+                session()->flash('status', $message);
+                $this->redirectRoute('admin.uploads');
+            } else {
+                $this->addError('pageOrder', $message);
+            }
+
+            return;
+        }
+
+        session()->flash('status', 'Chapter withdrawn. Submit it again from My Uploads when it is ready.');
+    }
+
     public function render()
     {
         return view('livewire.admin.chapters.pages', [
+            'canChange' => Gate::allows('change', $this->chapter),
             'pages' => $this->chapter->pages()->get(),
             'imageCapabilities' => app(ImageProcessor::class)->capabilities(),
         ]);
@@ -163,7 +191,7 @@ class Pages extends Component
     protected function persistOrder(array $pageIds): void
     {
         try {
-            app(ChapterPageService::class)->reorder($this->chapter, $pageIds);
+            app(ChapterPageService::class)->reorder($this->chapter, $pageIds, Auth::user());
         } catch (Throwable $e) {
             report($e);
             $this->addError('pageOrder', 'The page order could not be saved. The existing order is unchanged.');
@@ -190,10 +218,5 @@ class Pages extends Component
         abort_unless($page, 404);
 
         return $page;
-    }
-
-    protected function authorizeEditor(): void
-    {
-        Gate::authorize('edit_series');
     }
 }

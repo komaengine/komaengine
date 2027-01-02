@@ -105,6 +105,19 @@
             @if ($plan)
                 <button type="button" wire:click="stopPlan" wire:confirm="Stop selling the subscription? Current subscribers keep theirs until it ends." class="text-[12px] font-bold text-koma hover:underline">Stop selling subscriptions</button>
             @endif
+
+            @if ($adFreeAvailable)
+                <div class="border-t border-line pt-4">
+                    <label class="flex cursor-pointer items-center justify-between gap-4 rounded-[10px] border border-line bg-[#faf8f6] px-4 py-3">
+                        <span class="text-[13.5px] font-bold">Subscribers see no ads</span>
+                        <input type="checkbox" wire:model.live="adFree" aria-describedby="premium-chapters-ad-free-help" class="h-5 w-5 shrink-0 rounded accent-koma">
+                    </label>
+                    <p id="premium-chapters-ad-free-help" class="mt-2 text-[12px] text-muted">Applies at once, to ads from every plugin. Readers who bought single chapters still see ads. While advertising is on for this site, readers are told so where they can subscribe.</p>
+                    @if ($adFreeSaved)
+                        <p role="status" class="mt-2 text-[12.5px] font-semibold text-[oklch(0.4_0.12_150)]">{{ $adFreeSaved }}</p>
+                    @endif
+                </div>
+            @endif
         </div>
     </form>
     </div>

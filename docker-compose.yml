@@ -6,6 +6,8 @@ x-koma-environment: &koma-environment
   APP_DEBUG: "false"
   APP_URL: ${KOMA_APP_URL:?Set KOMA_APP_URL in the Docker env file}
   APP_LOCALE: ${KOMA_APP_LOCALE:-en}
+  # Proxies or CDNs in front of this site, by address (docs/install/reverse-proxy.md).
+  TRUSTED_PROXIES: ${KOMA_TRUSTED_PROXIES:-}
   LOG_CHANNEL: stderr
   LOG_LEVEL: ${KOMA_LOG_LEVEL:-info}
   DB_CONNECTION: mariadb
@@ -44,7 +46,7 @@ x-koma-environment: &koma-environment
   MAIL_MAILER: log
 
 x-koma-build-args: &koma-build-args
-  KOMA_RELEASE_VERSION: ${KOMA_RELEASE_VERSION:-1.4.3}
+  KOMA_RELEASE_VERSION: ${KOMA_RELEASE_VERSION:-1.5.0}
   KOMA_RELEASE_COMMIT: ${KOMA_RELEASE_COMMIT:-unavailable}
   KOMA_RELEASE_DIRTY: ${KOMA_RELEASE_DIRTY:-unknown}
   KOMA_RELEASE_BUILD_ID: ${KOMA_RELEASE_BUILD_ID:-development}
@@ -104,6 +106,9 @@ services:
   worker:
     <<: *koma-runtime
     command: ["worker"]
+    # Without it, a stop sent before the worker listens is lost, and Docker
+    # waits out the whole grace period.
+    init: true
     depends_on:
       migrate:
         condition: service_completed_successfully

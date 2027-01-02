@@ -7,6 +7,7 @@ use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -30,14 +31,19 @@ final class SeriesDeletionService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $lockedSeries->load('chapters.pages');
+            // Locked, or a page marked meanwhile would leave a file behind;
+            // chapters first, as whoever edits a page locks them.
+            $lockedSeries->load([
+                'chapters' => fn (HasMany $chapters) => $chapters->lockForUpdate(),
+                'chapters.pages' => fn (HasMany $pages) => $pages->lockForUpdate(),
+            ]);
             $chapterIds = $lockedSeries->chapters->pluck('id')->all();
             $mediaPaths = collect([
                 $lockedSeries->cover_path,
                 $lockedSeries->cover_thumbnail_path,
             ])->merge(
                 $lockedSeries->chapters->flatMap(
-                    fn (Chapter $chapter) => $chapter->pages->pluck('image_path'),
+                    fn (Chapter $chapter) => $chapter->pages->flatMap->files(),
                 ),
             )->filter()->unique()->values()->all();
 

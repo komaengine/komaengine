@@ -14,6 +14,9 @@ Administrators can create, inspect, and revoke tokens from **Admin → API
 Access**. The new plain-text secret appears once with a copy control; after it is
 dismissed or the page is left, it cannot be recovered.
 
+Chapters sent with a token are recorded as uploaded by the token's owner, who finds
+them under **Series & Chapters → My Uploads**.
+
 Tokens can also be issued from the application directory:
 
 ```bash
@@ -82,6 +85,19 @@ Scheduled chapters remain absent from catalogs and reader routes until
 `php artisan koma:publish-scheduled` transitions them. Production schedulers
 should run Laravel's scheduler every minute.
 
+## Sites that review chapters
+
+When **Settings → Publishing → Review before publish** is on and the token's
+owner can upload chapters but not edit series, chapters the request would
+publish or schedule are submitted to an editor instead. The request still
+succeeds with HTTP 201. Each submitted chapter has `"status": "draft"`,
+`"review": "submitted"`, and no `published_at`; a `publish_at` is passed to the
+editor as the requested time. Chapters sent with `publish=false` are plain
+drafts and are not submitted.
+
+`review` is `null` for every other chapter, so a client that must know whether a
+chapter is public should read `status`. See [team-review.md](team-review.md).
+
 ## Example
 
 This request publishes chapter 1 and keeps chapter 2 as a draft:
@@ -119,6 +135,7 @@ A successful request returns HTTP 201:
         "title": "The Beginning",
         "scanlation_group": null,
         "status": "published",
+        "review": null,
         "scheduled": false,
         "published_at": "2026-07-17T23:00:00+00:00",
         "page_count": 2,
@@ -146,7 +163,7 @@ A successful request returns HTTP 201:
 
 | Status | Meaning |
 |---:|---|
-| `201` | Every chapter was created. |
+| `201` | Every chapter was created. On a site that reviews chapters, they may be waiting for an editor. |
 | `401` | Bearer token is missing, invalid, expired, or revoked. |
 | `403` | Token owner lacks `upload_chapters`. |
 | `404` | Series slug does not exist. |

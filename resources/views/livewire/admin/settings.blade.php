@@ -8,7 +8,7 @@
         </div>
     @endif
 
-    @if ($brandingNotice)
+    @if ($brandingNotice && $tab === 'branding')
         <p role="status" data-testid="branding-notice" class="mb-4 rounded-[10px] bg-[oklch(0.7_0.13_150_/_0.12)] px-4 py-3 text-[13px] font-semibold text-[oklch(0.38_0.1_150)]">{{ $brandingNotice }}</p>
     @endif
 
@@ -116,6 +116,13 @@
                     </div>
                 @endif
 
+                @if ($section === 'Review' && $waitingForReview > 0)
+                    <p class="mt-3 text-[12.5px] leading-5 text-muted" data-testid="waiting-for-review">
+                        {{ $waitingForReview === 1 ? '1 chapter is' : "{$waitingForReview} chapters are" }} waiting for review now. Turning this off does not publish {{ $waitingForReview === 1 ? 'it' : 'them' }}: an editor still has to.
+                        @can('edit_series') <a href="{{ route('admin.review') }}" class="font-semibold text-koma underline">Open the review queue</a> @endcan
+                    </p>
+                @endif
+
                 {{-- Permalinks: live preview + redirect note --}}
                 @if ($tab === 'permalinks' && $section === 'URL structure')
                     <div class="mt-4 rounded-[10px] border border-line bg-[#faf8f6] p-4 text-[12.5px]">
@@ -140,6 +147,11 @@
                     'previewClass' => 'h-12 w-12',
                 ])
             </section>
+        @endif
+
+        {{-- Media: the mark drawn on new pages, with a preview --}}
+        @if ($watermark)
+            @include('livewire.admin.partials.watermark-panel')
         @endif
 
         {{-- Media: where media is kept, bucket settings, Test connection, switch --}}

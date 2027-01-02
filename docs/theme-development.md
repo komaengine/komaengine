@@ -72,7 +72,7 @@ A complete built-in or distributable theme should own these templates:
 | `home.blade.php` | `$featured` (`Series|null`), `$latest` (chapter collection), `$popular` (series collection) |
 | `browse.blade.php` | `$series` (paginator), `$genres`, `$q`, `$activeGenre`, `$activeStatus` |
 | `series.blade.php` | `$series`, `$chapters`, `$firstChapter`, `$comments` (paginator) |
-| `reader.blade.php` | `$series`, `$chapter` with pages, `$prev`, `$next`, `$readerMode`, `$comments` |
+| `reader.blade.php` | `$series`, `$chapter` with pages, `$prev`, `$next`, `$readerMode`, `$comments`; `$preview` is `true` in the admin's preview and otherwise not set (see below) |
 | `pagination.blade.php` | Laravel `$paginator` and `$elements` |
 | `partials/series-card.blade.php` | `$series` |
 
@@ -103,6 +103,29 @@ Link images with `$page->url()`, `$series->coverUrl()`,
 with `route('media.…')` or a path of your own. When the site has a CDN, those
 return its address for images anyone may see, and this site's address for the
 rest (see `docs/storage.md`).
+
+## The chapter preview
+
+Editors, and the uploader of a draft, can open a chapter in your reader before
+it is published. `$preview` is then `true`, `$prev` and `$next` are null, and
+`$comments` is empty. Leave out the discussion, and link back to
+`route('admin.series.chapters.pages', [$series, $chapter])` in place of the
+series page, which the viewer may not be allowed to open:
+
+```blade
+@includeUnless($preview ?? false, 'theme::partials.comments', [
+    'series' => $series, 'chapter' => $chapter, 'comments' => $comments,
+])
+```
+
+KomaEngine adds the bar that says it is a preview, so every theme shows it. The
+bar is fixed to the bottom of the window and sets `--koma-preview-bar` to its
+height. Where your reader fills the window or fixes something to the bottom,
+make room with a fallback of zero:
+
+```css
+.reader-stage { height: calc(100vh - var(--koma-preview-bar, 0px)); }
+```
 
 ## Locked chapters and chapter badges
 
@@ -135,6 +158,75 @@ each chapter's labels with the badge component, which escapes them:
 
 Style `.chapter-locked-panel`, `.chapter-badges`, and `.chapter-badge` in your
 theme's CSS. The built-in themes reuse their age-gate card for the locked page.
+
+## Ad spots
+
+Print each spot where an ad would fit your layout. A spot prints nothing until an
+administrator turns advertising on and a plugin fills it, so you need no condition
+around it:
+
+| Template | Spots |
+|---|---|
+| `layout.blade.php` | `<x-community-slot zone="header" />` below the header, `<x-community-slot zone="footer" />` in the footer |
+| `home.blade.php` | `<x-community-slot zone="home" />` |
+| `browse.blade.php` | `<x-community-slot zone="browse" />` below the results |
+| `series.blade.php` | `<x-community-slot zone="series" />` between the chapters and the discussion |
+| `reader.blade.php` | The three below |
+
+```blade
+{{-- Below the chapter and above the discussion. --}}
+<x-community-slot zone="reader-after" :chapter="$chapter" />
+
+{{-- After your reader script. --}}
+<script src="@themeAsset('reader.js')" defer></script>
+<x-community-slot zone="reader-before" :chapter="$chapter" />
+<x-community-slot zone="reader-between" :chapter="$chapter" />
+```
+
+Print each reader spot once, outside the loop over the pages. `reader-after` is an
+ordinary element. The other two are for vertical reading. They print one
+`<template data-after-page="…">` for each spot, holding how many pages come before
+it, and your reader script moves them in when vertical reading is first used. That
+is why they can come last, where a fault in pasted ad code cannot hide your script:
+
+```js
+function placeSpots() {
+    var spots = document.querySelectorAll('template[data-after-page]');
+    // Now that the page has loaded, document.write() in ad code would replace all of it.
+    if (spots.length) document.write = document.writeln = function () {};
+    spots.forEach(function (spot) {
+        var next = pageEls[spot.dataset.afterPage];
+        if (next) next.parentNode.insertBefore(spot.content, next);
+        spot.remove();
+    });
+}
+```
+
+Here `pageEls` holds the chapter's page elements. Select those with something of
+your own, such as `.page[data-index]`, because ad code can contain any class name.
+A script that does not know the templates shows a chapter without these two spots.
+
+A theme has the new spots on every page it takes from Aozora. A page with a template
+of its own has them once that template prints them.
+
+Each filled spot is an `<aside>` with the classes `community-slot` and
+`community-slot-<zone>`. The spots between the header and footer come with basic
+styles, so your theme needs none: they are as wide as what they are in, center what
+they hold, cut off a banner that is too wide, and leave room above and below. While
+`.reader-stage` has the class `paged`, the spots between pages are hidden, and
+`reader-after` is at `z-index: 30`, above the areas that turn pages. Any rule of your
+own wins over these, whatever its selector. If your reader uses other names or a
+higher `z-index`, add the rules it needs:
+
+```css
+.community-slot-home { width: min(100% - 28px, 1200px); }
+.my-stage.one-page .community-slot { display: none; }
+.community-slot-reader-after { z-index: 60; }
+```
+
+The preview of a chapter shows no ads in any theme. See
+[Community monetization slots](plugin-development.md#community-monetization-slots)
+for what plugins are told about each spot.
 
 ## The account page
 
@@ -236,6 +328,9 @@ it yourself.
 - Exercise safe and mature catalogs, empty/search results, private staff
   previews, long titles, all reader modes, comment states, pagination, and
   missing media before release.
+- Turn on advertising with a plugin that fills every spot with a wide banner, and
+  check each page at 390px and the reader in every mode: the page count, the arrow
+  keys, the page-turn areas, and switching between modes.
 - Check the account page signed in: both forms with errors and after saving,
   an empty and a paged comment list, a plugin section, and the **Account**
   link on desktop and in the mobile menu. Style `koma-button`,
@@ -266,7 +361,7 @@ there depends on how KomaEngine is installed:
   it, for example:
 
   ```dockerfile
-  FROM ghcr.io/komaengine/komaengine:1.4.3
+  FROM ghcr.io/komaengine/komaengine:1.5.0
   COPY paper-moon /var/www/html/themes/paper-moon
   ```
 

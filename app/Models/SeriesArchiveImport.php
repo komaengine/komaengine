@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Jobs\ImportSeriesArchive;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use ReflectionClass;
 
 class SeriesArchiveImport extends Model
 {
@@ -47,6 +49,20 @@ class SeriesArchiveImport extends Model
     public function resultSeries(): BelongsTo
     {
         return $this->belongsTo(Series::class, 'result_series_id');
+    }
+
+    /**
+     * Whether an import is running now. One not updated for longer than the
+     * job's timeout is a dead worker's, as ArchiveTempCleaner holds.
+     */
+    public static function anyRunning(): bool
+    {
+        $timeout = (int) (new ReflectionClass(ImportSeriesArchive::class))->getDefaultProperties()['timeout'];
+
+        return self::query()
+            ->whereIn('status', [self::STATUS_VALIDATING, self::STATUS_IMPORTING])
+            ->where('updated_at', '>=', now()->subSeconds($timeout + 60))
+            ->exists();
     }
 
     public function isTerminal(): bool

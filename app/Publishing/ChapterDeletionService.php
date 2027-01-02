@@ -6,7 +6,11 @@ use App\Media\Migration\MediaWriteFreeze;
 use App\Models\Chapter;
 use App\Models\Comment;
 use App\Models\Series;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -19,33 +23,39 @@ final class ChapterDeletionService
      *
      * Returns false only when the database deletion committed but one or more
      * media files could not be removed.
+     *
+     * @param  User|null  $by  see deleteMany()
      */
-    public function delete(Chapter $chapter): bool
+    public function delete(Chapter $chapter, ?User $by = null): bool
     {
-        return $this->deleteMany($chapter->series, [$chapter->getKey()]) !== false;
+        return $this->deleteMany($chapter->series, [$chapter->getKey()], $by) !== false;
     }
 
     /**
      * Delete several chapters of one series in a single transaction.
      *
      * @param  list<int>  $chapterIds
+     * @param  User|null  $by  checked against each chapter once it is locked, in case it was
+     *                         sent for review or published meanwhile; null checks nobody
      * @return int|false the number of chapters deleted, or false when they were
      *                   deleted but some media files could not be removed
      *
      * @throws ValidationException when an id does not belong to the series
+     * @throws AuthorizationException when `$by` may not delete one of them
      */
-    public function deleteMany(Series $series, array $chapterIds): int|false
+    public function deleteMany(Series $series, array $chapterIds, ?User $by = null): int|false
     {
         app(MediaWriteFreeze::class)->assertWritable();
 
         $chapterIds = array_values(array_unique(array_map('intval', $chapterIds)));
 
-        [$count, $mediaPaths] = DB::transaction(function () use ($series, $chapterIds): array {
+        [$count, $mediaPaths] = DB::transaction(function () use ($series, $chapterIds, $by): array {
             $chapters = Chapter::query()
                 ->where('series_id', $series->getKey())
                 ->whereIn('id', $chapterIds)
                 ->lockForUpdate()
-                ->with('pages')
+                // Locked too, or a page marked meanwhile would leave a file behind.
+                ->with(['pages' => fn (HasMany $pages) => $pages->lockForUpdate()])
                 ->get();
 
             if ($chapters->count() !== count($chapterIds)) {
@@ -54,9 +64,12 @@ final class ChapterDeletionService
                 ]);
             }
 
+            if ($by !== null) {
+                $chapters->each(fn (Chapter $chapter) => Gate::forUser($by)->authorize('delete', $chapter));
+            }
+
             $mediaPaths = $chapters
-                ->flatMap(fn (Chapter $chapter) => $chapter->pages->pluck('image_path'))
-                ->filter()
+                ->flatMap(fn (Chapter $chapter) => $chapter->pages->flatMap->files())
                 ->unique()
                 ->values()
                 ->all();

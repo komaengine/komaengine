@@ -7,6 +7,8 @@
         'admin.series.edit' => 'Edit series',
         'admin.series.chapters.pages' => 'Manage chapter pages',
         'admin.upload' => 'Bulk Uploader',
+        'admin.uploads' => 'My uploads',
+        'admin.review' => 'Review queue',
         'admin.archives.import' => 'Import archive',
         'admin.genres' => 'Genres',
         'admin.tags' => 'Tags',
@@ -44,6 +46,7 @@
 <body class="h-full overflow-x-hidden bg-paper text-[#1c1a18]">
 @php
     $user = auth()->user();
+    $reviewCount = app(\App\Publishing\ChapterReview::class)->queueCount($user);
     $primary = [
         ['route' => 'admin.dashboard', 'label' => 'Dashboard', 'match' => ['admin.dashboard', 'admin.updates'], 'can' => null,
          'children' => [
@@ -51,10 +54,15 @@
              ['route' => 'admin.updates', 'label' => 'Updates', 'match' => 'admin.updates', 'can' => 'manage_settings'],
          ],
          'icon' => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>'],
-        ['route' => 'admin.series.index', 'label' => 'Series & Chapters', 'match' => ['admin.series.*', 'admin.upload', 'admin.archives.*', 'admin.genres', 'admin.tags'], 'can' => 'edit_series',
+        ['route' => 'admin.series.index', 'label' => 'Series & Chapters', 'match' => ['admin.series.*', 'admin.upload', 'admin.uploads', 'admin.review', 'admin.archives.*', 'admin.genres', 'admin.tags'], 'can' => 'edit_series',
          'children' => [
              ['route' => 'admin.series.index', 'label' => 'All Series', 'match' => ['admin.series.index', 'admin.series.edit', 'admin.series.chapters.pages'], 'can' => 'edit_series'],
              ['route' => 'admin.series.create', 'label' => 'Add Series/Chapter', 'match' => 'admin.series.create', 'can' => 'edit_series'],
+             ['route' => 'admin.uploads', 'label' => 'My Uploads', 'match' => 'admin.uploads', 'can' => 'upload_chapters'],
+             // Only while there is a queue to look at, as in the toolbar.
+             ...($reviewCount !== null || request()->routeIs('admin.review') ? [
+                 ['route' => 'admin.review', 'label' => 'Review Queue', 'match' => 'admin.review', 'can' => 'edit_series'],
+             ] : []),
              ['route' => 'admin.genres', 'label' => 'Genres', 'match' => 'admin.genres', 'can' => 'manage_taxonomy'],
              ['route' => 'admin.tags', 'label' => 'Tags', 'match' => 'admin.tags', 'can' => 'manage_taxonomy'],
              ['route' => 'admin.archives.import', 'label' => 'Import Archive', 'match' => 'admin.archives.*', 'can' => 'edit_series'],
@@ -168,6 +176,16 @@
                     <span class="font-semibold tabular-nums">{{ $pendingCommentCount }}</span>
                 </a>
             @endcan
+
+            @if ($reviewCount !== null)
+                <a href="{{ route('admin.review') }}" title="Chapters waiting for review" data-testid="toolbar-review"
+                   x-data="{ count: {{ $reviewCount }} }" @review-waiting.window="count = $event.detail.count"
+                   aria-label="Chapters waiting for review: {{ $reviewCount }}" :aria-label="'Chapters waiting for review: ' + count"
+                   class="flex h-full items-center gap-1.5 px-2.5 hover:bg-[#2c3338] hover:text-white sm:px-3">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 0 1 6 0M9 13l2 2 4-4"/></svg>
+                    <span class="font-semibold tabular-nums" x-text="count">{{ $reviewCount }}</span>
+                </a>
+            @endif
 
             @if ($canCreateContent)
                 <div

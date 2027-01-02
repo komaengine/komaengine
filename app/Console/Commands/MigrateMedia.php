@@ -175,7 +175,7 @@ class MigrateMedia extends Command
             $this->info("Removed {$result['removed']} of {$result['objects']} files (".self::bytes($result['removed_bytes'])
                 .") from {$source}.");
             if ($result['skipped'] !== []) {
-                $this->warn(count($result['skipped']).' files were kept because their copy on the media disk did not match, for example: '
+                $this->warn(count($result['skipped']).' files were kept because their copy on the media disk is gone or did not match, for example: '
                     .implode(', ', array_slice($result['skipped'], 0, 5)));
             }
         }

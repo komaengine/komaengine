@@ -177,15 +177,20 @@ class ImageProcessor
     /** @return array{GdImage, string, string} */
     protected function decode(UploadedFile $file): array
     {
+        $path = $file->getRealPath();
+
+        return $this->decodeBytes(is_string($path) ? @file_get_contents($path) : false);
+    }
+
+    /** @return array{GdImage, string, string} */
+    protected function decodeBytes(string|false $bytes): array
+    {
         if (! $this->gdAvailable()) {
             throw new ImageProcessingException(
                 'Image processing requires the PHP GD extension.',
                 false,
             );
         }
-
-        $path = $file->getRealPath();
-        $bytes = is_string($path) ? @file_get_contents($path) : false;
 
         if (! is_string($bytes) || $bytes === '') {
             throw new ImageProcessingException('The uploaded image could not be read.');
@@ -269,8 +274,12 @@ class ImageProcessor
             return $image;
         }
 
-        $orientation = $this->orientationFor($file);
+        return $this->turn($image, $this->orientationFor($file));
+    }
 
+    /** @param  int  $orientation  as EXIF numbers it; 1 is upright */
+    protected function turn(GdImage $image, int $orientation): GdImage
+    {
         return match ($orientation) {
             2 => $this->flip($image, IMG_FLIP_HORIZONTAL),
             3 => $this->rotate($image, 180),
@@ -286,7 +295,14 @@ class ImageProcessor
     protected function orientationFor(UploadedFile $file): int
     {
         $path = $file->getRealPath();
-        $exif = is_string($path) ? @exif_read_data($path, 'IFD0', true, false) : false;
+
+        return is_string($path) ? $this->orientationIn($path) : 1;
+    }
+
+    /** @param  string|resource  $source  a path or a stream */
+    protected function orientationIn($source): int
+    {
+        $exif = @exif_read_data($source, 'IFD0', true, false);
 
         return (int) data_get($exif, 'IFD0.Orientation', data_get($exif, 'Orientation', 1));
     }

@@ -121,6 +121,7 @@
     </div>
 
     <div class="ks-wrap">
+        <x-community-slot zone="series" />
         @include('theme::partials.comments', ['series' => $series, 'chapter' => null, 'comments' => $comments])
     </div>
 @endsection

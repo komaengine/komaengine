@@ -92,12 +92,15 @@ test('Community slots expose minimal context once per zone in every built-in the
         $content = $this->get(route('home'))->assertOk()->getContent();
 
         expect(substr_count($content, 'data-community-slot="header"'))->toBe(1)
+            ->and(substr_count($content, 'data-community-slot="home"'))->toBe(1)
             ->and(substr_count($content, 'data-community-slot="footer"'))->toBe(1);
     }
 
-    expect($calls)->toHaveCount(8)
-        ->and(collect($calls)->pluck('slot')->countBy()->all())->toBe(['header' => 4, 'footer' => 4])
-        ->and(collect($calls)->pluck('context')->unique()->values()->all())->toBe([['route_name' => 'home']]);
+    expect($calls)->toHaveCount(12)
+        ->and(collect($calls)->pluck('slot')->countBy()->sortKeys()->all())->toBe(['footer' => 4, 'header' => 4, 'home' => 4])
+        ->and(collect($calls)->pluck('context')->unique()->values()->all())->toBe([
+            ['route_name' => 'home', 'page' => 'home', 'mature' => false],
+        ]);
 });
 
 test('Community slots include the route and public series identifier on series pages', function () {
@@ -115,6 +118,8 @@ test('Community slots include the route and public series identifier on series p
 
     expect(collect($calls)->pluck('context')->unique()->values()->all())->toBe([[
         'route_name' => 'series.show',
+        'page' => 'series',
+        'mature' => false,
         'series_id' => $series->id,
     ]]);
 });

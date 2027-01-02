@@ -64,7 +64,7 @@ test('each admin page has its own title', function () {
     $this->get(route('admin.dashboard'))->assertSee('<title>Dashboard', false);
 });
 
-test('a role that only uploads stays on the uploader after a save', function () {
+test('a role that only uploads goes to its own chapters after a save', function () {
     $uploader = User::factory()->create();
     $uploader->assignRole('Uploader');
 
@@ -73,7 +73,7 @@ test('a role that only uploads stays on the uploader after a save', function () 
         ->set('number', '1')
         ->set('incoming', [UploadedFile::fake()->image('1.jpg', 80, 120)])
         ->call('saveDraft')
-        ->assertRedirect(route('admin.upload', ['series' => $this->series->id]));
+        ->assertRedirect(route('admin.uploads'));
 });
 
 test('names are saved without the spaces around them', function () {

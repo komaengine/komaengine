@@ -41,7 +41,7 @@ class BulkChapterController extends Controller
         }, $validated['chapters']);
 
         try {
-            $created = $uploads->store($series, $chapters);
+            $created = $uploads->store($series, $chapters, $request->user());
         } catch (UniqueConstraintViolationException) {
             return response()->json([
                 'message' => 'A chapter in this batch was created by another request. No chapters from this batch were kept.',
@@ -94,6 +94,7 @@ class BulkChapterController extends Controller
             'scanlation_group' => $chapter->scanlation_group,
             'language' => $chapter->language,
             'status' => $chapter->status,
+            'review' => $chapter->review_state,
             'scheduled' => $chapter->isScheduled(),
             'published_at' => $chapter->published_at?->toAtomString(),
             'page_count' => $chapter->pages->count(),

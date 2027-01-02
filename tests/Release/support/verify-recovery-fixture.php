@@ -22,6 +22,11 @@ $page = Page::query()->where('chapter_id', $chapter->id)->where('sort_order', 1)
 $mediaDisk = Storage::disk('media');
 $media = $mediaDisk->exists('recovery/reader.txt') ? $mediaDisk->get('recovery/reader.txt') : null;
 $privateInput = storage_path('app/private/recovery/input.txt');
+$marked = Page::query()->where('chapter_id', $chapter->id)->where('sort_order', 2)->first();
+$markedFiles = $marked === null ? null : [
+    $marked->image_path => $mediaDisk->get($marked->image_path),
+    $marked->clean_path => $mediaDisk->get($marked->clean_path),
+];
 
 $checks = [
     'administrator role' => $user->hasRole('Administrator'),
@@ -34,6 +39,9 @@ $checks = [
     'protected media path' => is_string($media),
     'private input path' => is_file($privateInput),
     'protected media content' => $media === 'reader-media',
+    // A fixture made by a version before 1.5 has no such page and no file.
+    'marked page and its original' => ! $mediaDisk->exists('recovery/second.txt')
+        || $markedFiles === ['recovery/marked/second.txt' => 'second-stamp', 'recovery/second.txt' => 'second-clean'],
     'private input content' => is_file($privateInput) && file_get_contents($privateInput) === 'private-media',
 ];
 $missing = array_keys(array_filter($checks, static fn (bool $passed): bool => ! $passed));
@@ -54,6 +62,7 @@ echo json_encode([
     ],
     'migrations' => DB::table('migrations')->orderBy('id')->pluck('migration')->all(),
     'media_sha256' => hash('sha256', $media),
+    'marked_page' => $markedFiles,
     'private_input_sha256' => hash_file('sha256', $privateInput),
     'app_key_sha256' => hash('sha256', (string) config('app.key')),
 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES).PHP_EOL;

@@ -132,11 +132,11 @@ On a site whose server environment sets no bucket (see
    minute (tests, switches, and checked saves together).
 4. **Save** stores the values. Saving never moves media or switches
    storage.
-5. On a site with **no media yet** (no page, cover, logo, or site icon, and
-   nothing in `storage/app/media`), **Switch to the bucket** checks the
-   saved values, marks the prefix as this site's (`.koma/site.json`), keeps
-   media in the bucket from then on, and asks the queue workers to restart
-   so none keeps the old storage. **Switch to the local disk** goes back the
+5. On a site with **no media yet** (no page, cover, logo, site icon, or
+   watermark logo, and nothing in `storage/app/media`), **Switch to the
+   bucket** checks the saved values, marks the prefix as this site's
+   (`.koma/site.json`), keeps media in the bucket from then on, and asks the
+   queue workers to restart so none keeps the old storage. **Switch to the local disk** goes back the
    same way while the bucket holds nothing but `.koma/`. A site with media
    shows the **Move media** card instead, which moves it and then switches
    (see [Moving from Settings](#moving-from-settings)).
@@ -523,8 +523,9 @@ about the bucket: no endpoint, bucket name, prefix, key, or secret.
   relative path (segments of letters, digits, `.`, `_`, and `-`, separated
   by `/`). Rename or remove such an object and back up again.
 - **Checked against the database.** Before it publishes, the backup checks
-  that every page, cover, cover thumbnail, logo, and site icon the database
-  names is among the copied objects. A missing one fails the backup, with a
+  that every page, its original if it has a watermark, and every cover, cover
+  thumbnail, logo, site icon, and watermark logo the database names is among
+  the copied objects. A missing one fails the backup, with a
   count and the first five names. This check runs only on bucket sites: a
   local site's backup is unchanged from 1.3 and copies whatever is in
   `storage/app/media` without comparing it with the database.
@@ -691,7 +692,8 @@ temporary name first and then renamed, and never through a symbolic link.
 ### While media changes are paused
 
 From the last pass until `--finish` (or `--abort`), every upload,
-replacement, deletion, cover, logo, and site icon change is refused:
+replacement, deletion, cover, logo, site icon, and watermark logo change is
+refused:
 
 - the admin says "Media changes are paused while media moves to new
   storage. Try again when the move has finished.", and keeps what was being
@@ -721,7 +723,8 @@ After the move, the old copy is still there, as a fallback.
 - `php artisan koma:media:migrate --prune-source --confirm-prune` removes
   it: only files that the move copied and verified, each only after its
   copy on the new storage is read back and still matches. A file that does
-  not match is kept and named. From a bucket, files are deleted in batches
+  not match, or that was deleted from the new storage since, is kept and
+  named. From a bucket, files are deleted in batches
   of 500. The bucket's `.koma/site.json` stays.
 
 ### If a move is interrupted

@@ -3,6 +3,252 @@
 Notable changes to KomaEngine Community Edition. The version comes from the
 root `VERSION` file, and every build also records its exact source commit.
 
+## 1.5.0
+
+1.5.0 lets an editor check each chapter before readers see it, puts your logo or a
+line of text on your pages while keeping every original, and brings ads: **Koma
+Ads**, a free plugin, shows your ad network's code or a sponsor's banner, and your
+subscribers see none.
+
+Review, the watermark, and ads are all off until you turn them on. Two things
+change on every site. People who upload chapters can now open, correct, and delete
+their own drafts; before, only editors could. And KomaEngine now records who
+uploads, publishes, and changes each chapter. All of it is free, under the same MIT
+License, and uses no KomaEngine service.
+
+### Added: publishing as a team
+
+- **Settings → Publishing → Review before publish**, off by default. When it is
+  on, chapters from people who can upload but not edit series wait for an
+  editor, whether they come from the upload page or the upload API. The upload
+  page then says **Submit for review**. Editors and administrators still publish
+  directly. See
+  [Reviewing chapters before they are published](docs/team-review.md).
+- **Series & Chapters → Review Queue** is where editors see what waits. Preview a
+  chapter, then approve it now, for the time its uploader asked for, or for
+  another time, or return it with a note. Several can be approved at once. The
+  toolbar and the dashboard show how many wait.
+- **Series & Chapters → My Uploads** lists the chapters you uploaded, newest
+  first, and shows where each one stands. Everyone who may upload chapters has it.
+- People can work on the chapters they uploaded until those are scheduled or
+  published, on every site, with review on or off. **My Uploads** has **Open** to
+  reorder, replace, or delete pages, **Preview**, **Publish**, and **Delete**. People
+  who need an editor get **Submit for review**, **Withdraw**, and **Resubmit**
+  instead of **Publish**, and see the editor's note. Once an editor has unpublished a
+  chapter, only an editor can publish or delete it. See
+  [Working on your own drafts](docs/team-review.md#working-on-your-own-drafts).
+- **Preview** shows an unpublished chapter in the site's own theme, to editors and
+  to its uploader. It does not count as a view.
+- **History** on a chapter in the series editor shows who uploaded, submitted,
+  approved, returned, scheduled, published, or unpublished it, and who changed its
+  pages, from this version on. The name stays there after the person's account is
+  deleted, until the chapter is deleted. Archives and exports do not include it.
+- Two new switches under **Settings → Mail**, both off: tell the administration
+  email about each chapter that waits, and tell the uploader when it is approved
+  or returned.
+
+### Added: watermark
+
+- **Settings → Media & Storage → Watermark**, off by default, draws your logo or a
+  line of text on each new page, with a live preview. Readers get the marked copy.
+  The original is kept beside it, unchanged, and no reader can open it. A marked
+  page therefore takes about twice the storage. See
+  [Adding a watermark to pages](docs/watermark.md).
+- **Pages already on this site**, in the same panel, adds the watermark to the pages
+  you already have, updates an earlier one, or removes it from all of them. It runs
+  on the queue worker while readers keep reading, and it can be paused, resumed, and
+  cancelled. `php artisan koma:watermark apply|remove|status` does the same without a
+  worker.
+- **System → Health** shows whether the watermark is on and whether the server can
+  draw it.
+
+### Added: ads
+
+- **Koma Ads**, a free first-party plugin, puts your ad network's code on your pages
+  without any programming. Paste the code, then choose the places, the dates, and
+  after which pages of a chapter it shows. Your team sees no ads, and mature series
+  have none, unless you turn that on. It is not part of this download: install it
+  from **Plugins → Add new**. See [Koma Ads](docs/koma-ads.md).
+- Koma Ads also runs banners for sponsors you deal with yourself: an image with a
+  link, marked **Sponsored**, for the days you choose. It counts views and clicks by
+  day, without storing anything about your readers, and you can download the counts
+  for your sponsor.
+- **Premium Chapters 1.1.0**, also from the directory: your subscribers see no ads in
+  any of KomaEngine's ad spots, whichever plugin fills them. While advertising is on,
+  the page that offers the subscription says so. Readers who bought single chapters
+  still see ads. See
+  [No ads for subscribers](docs/premium-chapters.md#no-ads-for-subscribers).
+- There are six new ad spots: on the home, browse, and series pages, and in the
+  reader above, between, and below a chapter's pages. The spots above and between
+  pages are for vertical reading only. As before, nothing shows until you turn on
+  **Settings → Monetization → Enable Community advertising** and a plugin fills a
+  spot, and KomaEngine itself stores no ad code.
+
+### Added: sites behind a proxy or a CDN
+
+- You can name the proxies and CDNs in front of your site, with `TRUSTED_PROXIES`
+  (`KOMA_TRUSTED_PROXIES` in the Docker env file). KomaEngine then sees each visitor's
+  own address, and knows when they came over HTTPS. Until now, a site behind an HTTPS
+  proxy linked its styles and scripts with `http://`, which browsers refuse, and one
+  visitor's wrong passwords could keep everyone out of that account for a minute. See
+  [A proxy or CDN in front of your site](docs/install/reverse-proxy.md).
+- **System → Health → Visitor addresses** shows the address KomaEngine sees for you, and
+  says when it looks like a proxy's.
+
+### Added: for plugins, themes, and the upload API
+
+- Plugins have four new hooks. `chapter.submitted` and `chapter.reviewed` follow a
+  review, `watermark.finished` runs once after the pages of a site were marked or
+  unmarked, and the filter `monetization.ad_free` declares a reader ad-free. The new
+  ad spots use the filter that is already there, `monetization.slot`. See
+  [Community monetization slots](docs/plugin-development.md#community-monetization-slots).
+- A plugin's menu item under one of KomaEngine's own, such as **Series & Chapters**,
+  can have links of its own that pop out beside it, and can name further pages that
+  belong to it. See
+  [Admin pages and menu items](docs/plugin-development.md#admin-pages-and-menu-items).
+- Themes can show the [ad spots](docs/theme-development.md#ad-spots) in a reader of
+  their own, and tell a [preview](docs/theme-development.md#the-chapter-preview) apart
+  with `$preview`.
+- The upload API's answer has a `review` field for each chapter. It is `null`, or
+  `"submitted"` for a chapter that waits for an editor.
+
+### Changed
+
+- After an upload, someone with only the Uploader role lands on **My Uploads**
+  instead of an empty upload page.
+- **Premium Chapters** moved in the menu, from an item of its own to **Series &
+  Chapters → Premium Chapters**. **Sales**, **Pricing**, and **Settings** pop out
+  from there. This needs Premium Chapters 1.1.0.
+
+### Fixed
+
+- A plugin whose ad fails no longer breaks the page it is on. The error is logged and
+  the page shows without that ad.
+- In Tankōbon, the **Back to series** button after the last chapter could not be seen
+  while reading vertically. In Aozora and Kasai, the **Sign in** link under a chapter
+  was too dark to read well.
+- In the series editor, **Publish** could unpublish a chapter that someone else,
+  or its schedule, had published since the page was loaded. The page now says that
+  the chapter has changed, and does nothing.
+- When a plugin failed during **Publish** for several selected chapters, the
+  editor saw an error although the chapters were published, and other plugins
+  were not told about them.
+- After media moved to new storage, removing the old copy stopped at the first file
+  that had been deleted since. It now keeps that file, names it, and goes on.
+- On a phone, the dashboard ran off the side of the screen when a series had a
+  long title.
+- On Docker, a worker that was still starting did not stop when asked, so an update
+  could wait for up to 61 minutes. It now stops at once. This needs the
+  `docker-compose.yml` of this release.
+
+### Security
+
+- In the emails to the administration address, a comment could contain a link that
+  looked like part of KomaEngine's own message. Text that people wrote is now
+  shown exactly as they wrote it.
+- The button in those emails now always leads to the address in `APP_URL`. On a server
+  that answers to any host name, a forged request could make it lead to another site.
+
+### Unchanged
+
+- Until you turn something on, readers see what they saw in 1.4.3, apart from the
+  fixes above, and no page file is changed or moved. The exception is a site that
+  already shows ads through a plugin of its own; see **Upgrade notes**.
+- Roles and their permissions, apart from uploaders and their own drafts. Nobody can
+  publish who could not publish before.
+- Who may read a published chapter. A plugin can still only close a chapter, never open
+  one.
+- Prices, checkout, access, and refunds in Premium Chapters.
+- Without `TRUSTED_PROXIES`, nobody's word is taken about a visitor's address, as
+  before. A site set up with our Plesk, cPanel, or Ubuntu guide opens over HTTPS without
+  it.
+- Full-site backups (`koma-site-backup-v1`) and series archives (Koma Archive v1 and
+  v2) keep their formats. A backup includes the originals, the marked copies, and the
+  watermark's logo. An exported series holds the originals only.
+
+### Requirements
+
+- PHP 8.3, 8.4, or 8.5, as before, and no new PHP package. A watermark needs GD with
+  WebP, and one made of text also needs FreeType in GD. The Docker image has both.
+- The release now includes the font Noto Sans Bold (SIL Open Font License) for text
+  watermarks. Browsers never load it.
+
+### Known limits
+
+- **Storage.** A watermark about doubles the storage of each page that carries it, and
+  your backups grow with it. Uploads take about twice as long to process.
+- **Long uploads.** A long upload, or one with large pages on a slow server, may save
+  its last pages without the watermark. The queue worker adds it a little later.
+  Without a worker, run `php artisan koma:watermark apply`.
+- **Turning the watermark off** stops it for new pages only. Remove it from the others
+  in the same panel.
+- **Text watermarks** cover Latin, Greek, and Cyrillic letters. For Japanese and other
+  scripts, use a logo.
+- **With a CDN**, the unmarked copy of a page can stay at its old CDN address for up to
+  an hour after you add the watermark. KomaEngine links the marked copy at once.
+- **Mature series.** On the page that **Open** shows, the images stay blank until you
+  have confirmed your age. Open **Preview** first, which asks for it.
+- **Ad networks.** Koma Ads was tested with test code, not with a real network. It adds
+  no consent notice and has no screen for `ads.txt`; the guide says what to do about
+  both.
+- **Counts for sponsors** are approximate daily totals. If your site is behind a proxy
+  or a CDN that you have not named in `TRUSTED_PROXIES`, a busy site counts too few.
+- **Proxies.** `TRUSTED_PROXIES` was tested behind Apache. The guide's advice for Nginx,
+  Caddy, Traefik, and Cloudflare was not tried.
+- **Earlier uploads.** KomaEngine did not record who uploaded a chapter before this
+  version. Those chapters are not in **My Uploads**, and only editors can open them
+  before they are published.
+- **Where it was tested.** In Docker, on PHP 8.3 and 8.4, with SQLite and MariaDB. Updates
+  were tried from 1.3.1 and 1.4.3, and the new screens in Chromium at desktop and phone
+  width. PHP 8.5, MySQL, and real shared hosting were not tried for this release.
+
+### Upgrade notes
+
+For operators:
+
+- One-click updates to 1.5.0 start from 1.3.1. Docker sites update by image as before
+  ([Safe update outline](docs/install/docker.md#safe-update-outline)), and sites on
+  1.1.x update by hand
+  ([Update and rollback](docs/install/shared-hosting.md#update-and-rollback)).
+- There are four new core migrations. They add a few columns and one table, change no
+  page file, and run as part of the update. No `.env` or Docker value is needed.
+- If your site is behind a proxy or a CDN, name it in `TRUSTED_PROXIES`
+  ([how](docs/install/reverse-proxy.md)), and make sure that visitors cannot reach the
+  site around it. On Docker this needs the `docker-compose.yml` of this release. If your
+  `.env` already has `TRUSTED_PROXIES`, which did nothing until now, check its value.
+- People with the Uploader role can open, change, and delete the drafts they upload
+  from now on, and publish them while review is off. They can change the pages of a
+  chapter that an editor unpublished, but not publish or delete it. If someone should
+  not, take the role away under **Users & Roles**.
+- If the emails to your administration address open the wrong site, correct `APP_URL` in
+  `.env` (`KOMA_APP_URL` on Docker). It must be your site's real address.
+- Before you turn on a watermark, check that the disk or bucket has room for about
+  twice your pages, and that your backups do too. The panel says how much it expects
+  before it starts on existing pages.
+- Before you show ads, read [Before you paste code](docs/koma-ads.md#before-you-paste-code).
+  The code runs in your readers' browsers, and in many countries they must agree first.
+- If you already show ads through a plugin of your own, ask its author first whether it
+  is ready for 1.5. A plugin that fills every spot it is offered now fills the new ones
+  too, and in vertical reading that is one after every page of a chapter. You can turn
+  off **Enable Community advertising** until the plugin is updated.
+- If you use Premium Chapters, update it under **Plugins** after KomaEngine. In 1.1.0
+  **Subscribers see no ads** is on from the start. The box is under **Series &
+  Chapters → Premium Chapters → Settings**, below the plan. Version 1.0.1 keeps
+  working.
+
+For plugin and theme authors:
+
+- `monetization.slot` is now asked for eight slots instead of two, and for
+  `reader-between` once after every page but the last. Check `$slot`, and return
+  `$content` for the ones you do not want. A callback that fails or returns nothing
+  leaves the spot as it was.
+- A theme that takes its pages from Aozora has the new ad spots already. One with a
+  reader of its own keeps working, and shows the spots above and between pages once you
+  [add them](docs/theme-development.md#ad-spots). Leave the discussion out of its
+  preview as [shown in the guide](docs/theme-development.md#the-chapter-preview).
+- `image_path` of a page may be its marked copy. Use `$page->originalPath()` for the
+  file without the watermark.
+
 ## 1.4.3
 
 Fixes from going through all of KomaEngine 1.4.2 in search of faults. The ones

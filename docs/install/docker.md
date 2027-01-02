@@ -49,6 +49,11 @@ unique `KOMA_DB_PASSWORD` and `KOMA_DB_ROOT_PASSWORD` values. KomaEngine
 rejects blank/common placeholder database passwords and an invalid key. Keep
 the key stable across every rebuild, restart, and recovery.
 
+The container itself speaks plain HTTP, so HTTPS comes from a proxy in front of it, such
+as Nginx or Caddy on the same machine. Name that proxy in `KOMA_TRUSTED_PROXIES`, or the
+pages come without their styles and all visitors count as one:
+[A proxy or CDN in front of your site](reverse-proxy.md).
+
 Leave the `KOMA_RELEASE_*` values at their documented development defaults when
 you build from a source checkout. Release tooling must build from an immutable Git export,
 not a dirty working directory, and set all five values together. Merely changing
@@ -63,7 +68,7 @@ checkout, use the `docker-compose.yml` from the same release, set the image in
 the Docker env file, and pull instead of building:
 
 ```dotenv
-KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.4.3
+KOMA_APP_IMAGE=ghcr.io/komaengine/komaengine:1.5.0
 ```
 
 ```bash
@@ -72,7 +77,7 @@ docker compose --env-file ../koma.docker.env up -d --no-build --wait
 ```
 
 Use an exact version, never `latest`. Adding the digest from the release notes
-(`ghcr.io/komaengine/komaengine:1.4.3@sha256:…`) makes the reference
+(`ghcr.io/komaengine/komaengine:1.5.0@sha256:…`) makes the reference
 unchangeable, and [the supply-chain guide](../SUPPLY_CHAIN.md) shows how to
 verify the image's signature first. The `KOMA_RELEASE_*` values only apply to
 local builds and can stay at their defaults.

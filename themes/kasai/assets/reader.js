@@ -22,7 +22,7 @@
     var modeBtns = document.querySelectorAll('#rModes button');
     var modeGroup = document.getElementById('rModes');
     var preferenceStatus = document.getElementById('rPreferenceStatus');
-    var pageEls = Array.prototype.slice.call(stage.querySelectorAll('.page'));
+    var pageEls = Array.prototype.slice.call(stage.querySelectorAll('.page[data-index]'));
     var total = pageEls.length;
 
     var STORE_KEY = 'koma.reader.mode';
@@ -140,6 +140,18 @@
         return Math.max(0, total - 1);
     }
 
+    /* Ad spots for vertical reading wait in templates until it is first used. */
+    function placeSpots() {
+        var spots = document.querySelectorAll('template[data-after-page]');
+        // Now that the page has loaded, document.write() in ad code would replace all of it.
+        if (spots.length) document.write = document.writeln = function () {};
+        spots.forEach(function (spot) {
+            var next = pageEls[spot.dataset.afterPage];
+            if (next) next.parentNode.insertBefore(spot.content, next);
+            spot.remove();
+        });
+    }
+
     function applyMode(next) {
         if (!validMode(next)) return;
         var changed = next !== mode;
@@ -168,6 +180,7 @@
         } else {
             if (counter) counter.style.display = 'none';
             pageEls.forEach(function (element) { element.classList.remove('current'); });
+            placeSpots();
             loadAll();
             if (changed && current > 0) pageEls[current].scrollIntoView();
             window.requestAnimationFrame(setVerticalProgress);

@@ -13,6 +13,7 @@ use App\Models\Page;
 use App\Models\Series;
 use App\Models\SeriesArchiveImport;
 use App\Models\User;
+use App\Publishing\ChapterReview;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -24,6 +25,7 @@ class Dashboard extends Component
         'at_a_glance' => 'At a glance',
         'quick_actions' => 'Quick actions',
         'content_status' => 'Content status',
+        'chapter_review' => 'Waiting for review',
         'recent_activity' => 'Recent activity',
         'popular_series' => 'Most-read series',
         'moderation' => 'Comment moderation',
@@ -32,7 +34,7 @@ class Dashboard extends Component
 
     private const DEFAULT_COLUMNS = [
         ['at_a_glance', 'content_status', 'popular_series'],
-        ['quick_actions', 'recent_activity', 'moderation', 'archive_activity'],
+        ['quick_actions', 'chapter_review', 'recent_activity', 'moderation', 'archive_activity'],
     ];
 
     /** @var array{columns: array<int, array<int, string>>, hidden: array<int, string>, collapsed: array<int, string>} */
@@ -57,10 +59,18 @@ class Dashboard extends Component
         $user = auth()->user();
         abort_unless($user instanceof User && $user->canAccessAdmin(), 403);
 
-        $normalized = $this->normalizePreferences($preferences, $this->availableWidgetIds($user));
+        $available = $this->availableWidgetIds($user);
+        $normalized = $this->normalizePreferences($preferences, $available);
+
+        // The review panel comes and goes with the queue. Hidden once, it stays
+        // hidden when it returns.
+        if (! in_array('chapter_review', $available, true)
+            && in_array('chapter_review', (array) data_get($user->admin_dashboard_preferences, 'hidden', []), true)) {
+            $normalized['hidden'][] = 'chapter_review';
+        }
 
         $user->forceFill(['admin_dashboard_preferences' => $normalized])->save();
-        $this->dashboardPreferences = $normalized;
+        $this->dashboardPreferences = $this->preferencesFor($user);
     }
 
     public function resetDashboardPreferences(): void
@@ -125,6 +135,8 @@ class Dashboard extends Component
             ];
         }
 
+        $reviewCount = app(ChapterReview::class)->queueCount($user);
+
         $recentImports = $user->can('edit_series')
             ? SeriesArchiveImport::query()
                 ->where('user_id', $user->getKey())
@@ -156,6 +168,11 @@ class Dashboard extends Component
             'topSeries' => $topSeries,
             'maxViews' => $maxViews,
             'moderationCounts' => $moderationCounts,
+            'reviewCount' => $reviewCount,
+            'longestWaiting' => $reviewCount
+                ? Chapter::query()->with('series', 'uploader')->where('review_state', Chapter::REVIEW_SUBMITTED)
+                    ->orderBy('review_submitted_at')->orderBy('id')->take(3)->get()
+                : collect(),
             'recentImports' => $recentImports,
             'widgetLabels' => $widgetLabels,
         ]);
@@ -172,6 +189,10 @@ class Dashboard extends Component
 
         if ($user->can('edit_series')) {
             $available[] = 'content_status';
+        }
+
+        if (app(ChapterReview::class)->queueCount($user) !== null) {
+            $available[] = 'chapter_review';
         }
 
         $available[] = 'recent_activity';

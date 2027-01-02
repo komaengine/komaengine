@@ -1,9 +1,11 @@
 <?php
 
+use App\Engine\Admin\AdminMenu;
 use App\Engine\Admin\AdminPages;
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Settings\Settings;
 use App\Models\User;
+use App\Support\Facades\Hook;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
@@ -145,6 +147,53 @@ test('a plugin child page makes its core section current', function () {
 
     expect($html)->toMatch('/data-nav-submenu="series-chapters"\s+data-nav-mode="inline"/')
         ->toMatch('#href="'.preg_quote(route('admin.plugin.admin-panel.settings'), '#').'"\s+aria-current="page"#');
+});
+
+test('a plugin item under a core section may have a submenu of its own', function () {
+    bootAdminPanelPlugin();
+    $below = function (User $user, string $page): array {
+        $html = $this->actingAs($user)->get(route($page))->assertOk()->assertDontSee('Too Deep')->assertDontSee('Not A Shelf Page')->getContent();
+        // The last of its copies is the one in the wide sidebar.
+        expect(preg_match_all('#<li class="([^"]*)">\s*<a [^>]*href="[^"]*/shelf"[^>]*?(?:aria-current="(\w+)")?\s+class[^>]*>\s*Fixture Shelf.*?<ul data-nav-below="fixture-shelf"(.*?)</ul>#s', $html, $found, PREG_SET_ORDER))->toBeGreaterThan(0);
+        [, $item, $current, $list] = end($found);
+        preg_match_all('#<a href="[^"]*"\s+(aria-current="page")?[^>]*>\s*(.*?)\s*</a>#s', $list, $links, PREG_SET_ORDER);
+
+        return [
+            'pops out' => str_contains($item, 'group/below') && str_contains($list, 'lg:group-hover/below:visible') && str_contains($list, 'lg:group-focus-within/below:visible'),
+            'current' => $current,
+            'links' => array_column($links, 1, 2),
+        ];
+    };
+
+    // Beside the item elsewhere, also from inside the open section.
+    foreach (['admin.dashboard', 'admin.series.index'] as $page) {
+        expect($below($this->admin, $page))->toBe(['pops out' => true, 'current' => '', 'links' => ['Fixture Top Row' => '', 'Fixture Rows' => '']]);
+    }
+    // Listed under it on its own pages.
+    expect($below($this->admin, 'admin.plugin.admin-panel.shelf'))->toBe(['pops out' => false, 'current' => 'true', 'links' => ['Fixture Top Row' => 'aria-current="page"', 'Fixture Rows' => '']])
+        ->and($below($this->admin, 'admin.plugin.admin-panel.row'))->toBe(['pops out' => false, 'current' => 'true', 'links' => ['Fixture Top Row' => '', 'Fixture Rows' => 'aria-current="page"']])
+        ->and($this->get(route('admin.plugin.admin-panel.row'))->getContent())->toMatch('/data-nav-submenu="series-chapters"\s+data-nav-mode="inline"/')
+        ->and($below($this->editor, 'admin.series.index')['links'])->toBe(['Fixture Top Row' => '']);
+});
+
+test('a top-level item without an icon gets one, and an item under a core section needs none', function () {
+    Route::get('/icons', fn () => '')->name('admin.plugin.icons.page');
+    Route::getRoutes()->refreshNameLookups();
+    Hook::addFilter('admin.menu', function (array $menu): array {
+        $item = ['route' => 'admin.plugin.icons.page', 'label' => 'Icons', 'can' => 'access-admin'];
+
+        return ['primary' => [[...$menu['primary'][0], 'children' => [$item]]], 'system' => [
+            // Only pages of the same plugin count, and a label must be text.
+            [...$item, 'match' => ['admin.plugin.icons.edit', 'admin.plugin.*', 'admin.plugin.other.page', 'admin.*', 7]],
+            [...$item, 'label' => ['Icons']],
+        ]];
+    });
+    [$primary, , $system] = app(AdminMenu::class)->extend([['route' => 'admin.dashboard', 'label' => 'Dashboard', 'match' => 'admin.dashboard']], [], []);
+
+    expect($system)->toHaveCount(1)
+        ->and($system[0]['icon'])->toStartWith('<path')
+        ->and($system[0]['match'])->toBe(['admin.plugin.icons.page', 'admin.plugin.icons.edit'])
+        ->and($primary[0]['children'][0])->toBe(['route' => 'admin.plugin.icons.page', 'label' => 'Icons', 'match' => ['admin.plugin.icons.page'], 'can' => 'access-admin']);
 });
 
 test('a disabled plugin has no pages and no menu items', function () {

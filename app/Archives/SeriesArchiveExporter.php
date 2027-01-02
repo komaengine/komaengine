@@ -226,9 +226,10 @@ final class SeriesArchiveExporter
             $pages = [];
 
             foreach ($chapter->pages as $page) {
+                // Without the watermark, which is this site's and not the work's.
                 $pageMedia = $this->stageMedia(
                     $disk,
-                    $page->image_path,
+                    $page->originalPath(),
                     $this->pageArchiveBase($series, $chapter, $page),
                     $workDirectory,
                     ++$sequence,

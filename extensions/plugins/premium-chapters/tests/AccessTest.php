@@ -3,6 +3,7 @@
 use App\Engine\Plugins\PluginManager;
 use App\Engine\Settings\Settings;
 use App\Models\User;
+use App\Support\Facades\Hook;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use KomaEngine\PremiumChapters\Admin\PricingPage;
@@ -86,15 +87,37 @@ test('every action is checked again when called directly', function (string $com
     'save a chapter' => [PricingPage::class, 'saveChapter', [1]],
 ]);
 
-test('the menu offers the pages under System to those who may use them', function () {
+test('the menu offers the pages to those who may use them', function (string $version, string $place) {
+    config(['koma.version' => $version]);
     $links = collect(array_keys(PREMIUM_CHAPTERS_PAGES))
         ->map(fn (string $name) => 'href="'.route("admin.plugin.premium-chapters.{$name}").'"');
 
     $admin = $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()->assertSee('Premium Chapters');
     $links->each(fn (string $link) => $admin->assertSee($link, false));
+    expect(collect(['below Series & Chapters' => 'data-nav-below="premium-chapters"', 'an item of its own' => 'data-nav-submenu="premium-chapters"'])
+        ->filter(fn (string $mark): bool => str_contains($admin->getContent(), $mark))->keys()->all())->toBe([$place]);
+    // Once, on its own pages: in one section, and open there.
+    $own = $this->get(route('admin.plugin.premium-chapters.pricing'))->assertOk()->getContent();
+    expect(preg_match_all('#href="[^"]*/premium-chapters/sales"[^>]*>\s*Sales#', $own))->toBe(1)
+        ->and(preg_match_all('#href="[^"]*/premium-chapters/pricing"\s+aria-current="page"#', $own))->toBe(1)
+        ->and($own)->toMatch('/data-nav-submenu="'.($place === 'an item of its own' ? 'premium-chapters' : 'series-chapters').'"\s+data-nav-mode="inline"/');
 
     $editor = $this->actingAs($this->editor)->get(route('admin.dashboard'))->assertOk();
     $links->each(fn (string $link) => $editor->assertDontSee($link, false));
+})->with([
+    ['1.5.0', 'below Series & Chapters'],
+    ['1.6.2', 'below Series & Chapters'],
+    ['1.5.0-rc.1', 'below Series & Chapters'],
+    // There an item inside a section cannot have links of its own.
+    ['1.4.3', 'an item of its own'],
+    ['1.3.0', 'an item of its own'],
+]);
+
+test('the menu item stays when another plugin returns the menu without its section', function () {
+    config(['koma.version' => '1.5.0']);
+    Hook::addFilter('admin.menu', fn (array $menu): array => ['system' => $menu['system']], 1);
+
+    $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()->assertSee('data-nav-below="premium-chapters"', false);
 });
 
 test('disabling the module takes its pages away and keeps its settings', function () {

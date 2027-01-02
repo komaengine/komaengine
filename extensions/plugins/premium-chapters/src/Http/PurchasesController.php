@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use KomaEngine\PremiumChapters\AdFree;
 use KomaEngine\PremiumChapters\Entitlements;
 use KomaEngine\PremiumChapters\Models\Entitlement;
 use KomaEngine\PremiumChapters\Paywall;
@@ -32,6 +33,7 @@ final class PurchasesController
             'subscribes' => $entitlements->subscribes($user),
             'owes' => ! $entitlements->subscribes($user) && $paywall->owesSubscription($user),
             'plan' => $plan !== null ? Plan::label($plan) : null,
+            'adFree' => AdFree::isWorthSaying(),
             'status' => session(CheckoutController::STATUS),
             'entitlements' => self::unlocks($user)->get(),
         ]);

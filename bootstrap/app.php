@@ -22,6 +22,8 @@ return Application::configure(basePath: dirname(__DIR__))
         then: fn () => require __DIR__.'/../routes/webhooks.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Which proxies are believed is TRUSTED_PROXIES, in config/trustedproxy.php.
+        $middleware->trustProxies(headers: \App\Support\TrustedProxies::HEADERS);
         // Maintenance mode reads its bypass cookie before cookies are
         // decrypted. Update now gives the administrator one (it carries its
         // own HMAC), so it must go out unencrypted.

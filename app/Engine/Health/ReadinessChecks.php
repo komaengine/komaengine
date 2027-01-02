@@ -12,6 +12,7 @@ use App\Media\MediaCdn;
 use App\Media\MediaStorage;
 use App\Media\MediaStorageStatus;
 use App\Media\Migration\MediaMigrationState;
+use App\Support\TrustedProxies;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -85,6 +86,10 @@ final class ReadinessChecks
 
         if (($problem = MediaCdn::problem(config('filesystems.media_cdn_url'))) !== null) {
             $warnings[] = "Media stays on this site's own address: {$problem}";
+        }
+
+        if (($problem = TrustedProxies::problem()) !== null) {
+            $warnings[] = $problem;
         }
 
         if ($mode === 'operational' && ! $this->signedDocuments->available()) {

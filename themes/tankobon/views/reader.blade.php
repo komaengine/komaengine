@@ -1,4 +1,7 @@
 @php
+    // The admin's preview of a chapter: no discussion, and back means its pages.
+    $preview = $preview ?? false;
+    $backUrl = $preview ? route('admin.series.chapters.pages', [$series, $chapter]) : route('series.show', $series);
     $availability = \App\Media\PageAvailability::of($chapter->pages);
     $pages = $chapter->pages->map(fn ($p) => [
         'url' => $p->url(),
@@ -13,7 +16,7 @@
         'preferenceUrl' => auth()->check() ? route('reader.preferences.mode') : null,
         'prev' => $prev ? route('reader', [$series, $prev->displayNumber()]) : null,
         'next' => $next ? route('reader', [$series, $next->displayNumber()]) : null,
-        'seriesUrl' => route('series.show', $series),
+        'seriesUrl' => $backUrl,
         'pages' => $pages,
     ];
 @endphp
@@ -35,7 +38,7 @@
 </head>
 <body class="reader">
     <div class="reader-bar" id="readerBar">
-        <a class="r-back" href="{{ route('series.show', $series) }}" aria-label="Back to {{ $series->title }}">
+        <a class="r-back" href="{{ $backUrl }}" aria-label="{{ $preview ? 'Back to pages' : 'Back to '.$series->title }}">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m15 18-6-6 6-6"/></svg>
         </a>
         <div class="r-title">
@@ -49,10 +52,12 @@
             <a class="r-chap-btn" href="{{ $config['prev'] ?? '#' }}" @if (! $prev) aria-disabled="true" @endif>‹ Prev</a>
             <span class="r-counter" id="rCounter"></span>
             <a class="r-chap-btn" href="{{ $config['next'] ?? '#' }}" @if (! $next) aria-disabled="true" @endif>Next ›</a>
-            <a class="r-chap-btn r-discuss-btn" href="#comments" aria-label="Jump to chapter discussion">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
-                <span class="r-discuss-label">Discuss</span>
-            </a>
+            @unless ($preview)
+                <a class="r-chap-btn r-discuss-btn" href="#comments" aria-label="Jump to chapter discussion">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
+                    <span class="r-discuss-label">Discuss</span>
+                </a>
+            @endunless
             <div class="r-modes" id="rModes" role="group" aria-label="Reader presentation" aria-describedby="rPreferenceHint">
                 <button type="button" data-mode="rtl" aria-label="Read pages right to left" aria-pressed="{{ $readerMode === 'rtl' ? 'true' : 'false' }}" @class(['on' => $readerMode === 'rtl'])>RTL</button>
                 <button type="button" data-mode="ltr" aria-label="Read pages left to right" aria-pressed="{{ $readerMode === 'ltr' ? 'true' : 'false' }}" @class(['on' => $readerMode === 'ltr'])>LTR</button>
@@ -75,7 +80,7 @@
                 @endif
             </div>
         @empty
-            <div class="reader-empty"><strong>No pages available.</strong><a href="{{ route('series.show', $series) }}">Back to series</a></div>
+            <div class="reader-empty"><strong>No pages available.</strong><a href="{{ $backUrl }}">{{ $preview ? 'Back to pages' : 'Back to series' }}</a></div>
         @endforelse
 
         <div class="reader-end" id="readerEnd" @if ($readerMode !== 'vertical') style="display:none" @endif>
@@ -83,7 +88,7 @@
             @if ($next)
                 <a class="btn" href="{{ $config['next'] }}">Next chapter →</a>
             @else
-                <a class="btn ghost" href="{{ route('series.show', $series) }}">Back to series</a>
+                <a class="btn ghost" href="{{ $backUrl }}">{{ $preview ? 'Back to pages' : 'Back to series' }}</a>
             @endif
         </div>
     </div>
@@ -93,7 +98,8 @@
         <div class="z" data-zone="right"></div>
     </div>
 
-    @include('theme::partials.comments', [
+    <x-community-slot zone="reader-after" :chapter="$chapter" />
+    @includeUnless($preview, 'theme::partials.comments', [
         'series' => $series,
         'chapter' => $chapter,
         'comments' => $comments,
@@ -101,5 +107,8 @@
 
     <script id="readerConfig" type="application/json">{!! json_encode($config) !!}</script>
     <script src="@themeAsset('reader.js')" defer></script>
+    {{-- After the script, so that a fault in pasted ad code cannot hide it. --}}
+    <x-community-slot zone="reader-before" :chapter="$chapter" />
+    <x-community-slot zone="reader-between" :chapter="$chapter" />
 </body>
 </html>

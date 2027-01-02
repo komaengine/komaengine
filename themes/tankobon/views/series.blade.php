@@ -16,6 +16,8 @@
         'latestChapter' => $chapters->first(),
     ])
 
+    <x-community-slot zone="series" />
+
     @include('theme::partials.comments', [
         'series' => $series,
         'chapter' => null,

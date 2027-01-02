@@ -15,11 +15,14 @@ use App\Models\Series as SeriesModel;
 use App\Models\Tag;
 use App\Publishing\ChapterBulkPublishing;
 use App\Publishing\ChapterDeletionService;
+use App\Publishing\ChapterReview;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Throwable;
@@ -82,6 +85,10 @@ class Edit extends Component
     /** @var list<int|string> chapter ids ticked for a bulk action */
     public array $selectedChapters = [];
 
+    /** @var array<int, string> chapter id => where it stood when its row was drawn */
+    #[Locked]
+    public array $shown = [];
+
     /**
      * The result of the last chapter action, shown above the chapter list.
      * A session flash would only appear on the next full page load.
@@ -89,6 +96,9 @@ class Edit extends Component
     public ?string $chapterNotice = null;
 
     public bool $chapterNoticeIsError = false;
+
+    /** The chapter whose history is open; one at a time. */
+    public ?int $historyFor = null;
 
     /** @var array<int, string|null> chapter id => BCP 47 language code */
     public array $chapterLanguages = [];
@@ -356,25 +366,26 @@ class Edit extends Component
         return redirect()->route('admin.series.edit', $series);
     }
 
-    public function togglePublish(int $chapterId): void
+    public function togglePublish(int $chapterId, ChapterReview $review): void
     {
         Gate::authorize('edit_series');
         $chapter = $this->series?->chapters()->find($chapterId);
 
-        if (! $chapter) {
+        if (! $chapter || $this->changedSinceShown($chapter)) {
             return;
         }
 
         if ($chapter->isPublished()) {
             $chapter->unpublish();
-        } else {
-            $chapter->publish();
+        } elseif (! $this->publishAsEditor($review, $chapter)) {
+            return;
         }
 
         unset($this->scheduleTimes[$chapterId]);
+        $this->countWaiting();
     }
 
-    public function scheduleChapter(int $chapterId): void
+    public function scheduleChapter(int $chapterId, ChapterReview $review): void
     {
         Gate::authorize('edit_series');
         $validated = $this->validate([
@@ -383,7 +394,7 @@ class Edit extends Component
 
         $chapter = $this->series?->chapters()->find($chapterId);
 
-        if (! $chapter) {
+        if (! $chapter || $this->changedSinceShown($chapter)) {
             return;
         }
 
@@ -393,12 +404,59 @@ class Edit extends Component
             config('app.timezone'),
         );
 
-        $chapter->scheduleFor($publishAt);
+        if (! $chapter = $this->publishAsEditor($review, $chapter, $publishAt)) {
+            return;
+        }
+
         $this->scheduleTimes[$chapterId] = $chapter->published_at
             ->timezone(config('app.timezone'))
             ->format('Y-m-d\TH:i');
 
         $this->notifyChapters("Chapter {$chapter->displayNumber()} scheduled.");
+        $this->countWaiting();
+    }
+
+    /** What a chapter's row says about where it stands. */
+    private function standing(Chapter $chapter): string
+    {
+        return implode(' ', [$chapter->status, $chapter->review_state, $chapter->review_submitted_at?->getTimestamp()]);
+    }
+
+    /**
+     * Whether someone moved the chapter on since its row was drawn. "Publish"
+     * must not unpublish what another editor has just approved, or publish what
+     * its uploader took back to fix.
+     */
+    private function changedSinceShown(Chapter ...$chapters): bool
+    {
+        $changed = array_filter($chapters, fn (Chapter $chapter) => $this->standing($chapter) !== ($this->shown[$chapter->id] ?? null));
+
+        if ($changed === []) {
+            return false;
+        }
+
+        $numbers = implode(', ', array_map(fn (Chapter $chapter) => $chapter->displayNumber(), $changed));
+        $this->notifyChapters((count($changed) === 1 ? "Chapter {$numbers} has" : "Chapters {$numbers} have")
+            .' changed since this page was loaded, so nothing was done. The list below is up to date now. Check it and try again.', true);
+
+        return true;
+    }
+
+    /** The toolbar's review count is outside this component. */
+    private function countWaiting(): void
+    {
+        $this->dispatch('review-waiting', count: app(ChapterReview::class)->waitingCount());
+    }
+
+    protected function publishAsEditor(ChapterReview $review, Chapter $chapter, ?CarbonImmutable $publishAt = null): ?Chapter
+    {
+        try {
+            return $review->publishOrApprove($chapter, Auth::user(), $publishAt);
+        } catch (ValidationException $e) {
+            $this->notifyChapters("Chapter {$chapter->displayNumber()}: ".$e->validator->errors()->first(), true);
+
+            return null;
+        }
     }
 
     public function cancelSchedule(int $chapterId): void
@@ -438,6 +496,7 @@ class Edit extends Component
         $this->notifyChapters($cleanedUp
             ? 'Chapter deleted.'
             : 'Chapter deleted, but some page files could not be removed. Check the application log.', ! $cleanedUp);
+        $this->countWaiting();
     }
 
     public function applyChapterBulk(string $action, ChapterBulkPublishing $publishing, ChapterDeletionService $deletion): void
@@ -475,6 +534,13 @@ class Edit extends Component
                 : "Deleted {$label($deleted)}.";
             $this->notifyChapters($message, $deleted === false);
         } else {
+            // One that is out already is only skipped, so it does not matter here.
+            if ($action === 'publish' && $this->changedSinceShown(
+                ...$this->series->chapters()->findMany($ids)->reject(fn (Chapter $chapter) => $chapter->isPublished())->all(),
+            )) {
+                return;
+            }
+
             $changed = $action === 'publish'
                 ? $publishing->publish($this->series, $ids)
                 : $publishing->unpublish($this->series, $ids);
@@ -498,6 +564,14 @@ class Edit extends Component
         }
 
         $this->selectedChapters = [];
+        $this->countWaiting();
+    }
+
+    public function toggleHistory(int $chapterId): void
+    {
+        Gate::authorize('edit_series');
+
+        $this->historyFor = $this->historyFor === $chapterId ? null : $chapterId;
     }
 
     protected function notifyChapters(string $message, bool $error = false): void
@@ -512,13 +586,15 @@ class Edit extends Component
         $tags = Tag::orderBy('name')->get();
 
         $chapters = $this->series
-            ? $this->series->chapters()->withCount('pages')->orderByDesc('number')->get()
+            ? $this->series->chapters()->with('uploader:id,name')->withCount('pages')->orderByDesc('number')->get()
             : collect();
+        $this->shown = $chapters->mapWithKeys(fn (Chapter $chapter) => [$chapter->id => $this->standing($chapter)])->all();
 
         return view('livewire.admin.series.edit', [
             'genres' => $genres,
             'tags' => $tags,
             'chapters' => $chapters,
+            'history' => $chapters->firstWhere('id', $this->historyFor)?->history()->limit(50)->get() ?? collect(),
             'imageCapabilities' => app(ImageProcessor::class)->capabilities(),
         ]);
     }

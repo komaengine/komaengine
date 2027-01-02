@@ -141,4 +141,4 @@ app(Settings::class)->set('plugin_failures', [
         'message' => 'Synthetic QA recovery notice.',
     ],
 ]);
-app(Settings::class)->set('enabled_plugins', ['qa-locked', 'qa-admin', 'qa-directory-trust']);
+app(Settings::class)->set('enabled_plugins', ['qa-locked', 'qa-admin', 'qa-directory-trust', 'qa-ads']);

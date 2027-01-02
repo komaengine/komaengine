@@ -2,6 +2,8 @@
 
 namespace App\Engine\Hooks;
 
+use Throwable;
+
 /**
  * A WordPress-style action/filter system.
  *
@@ -48,6 +50,21 @@ class HookManager
     {
         foreach ($this->actionCallbacks($hook) as $callback) {
             $callback(...$args);
+        }
+    }
+
+    /**
+     * Fire an action about something that is already done and saved. A callback
+     * that throws is reported, and the ones after it still run.
+     */
+    public function doActionSafely(string $hook, mixed ...$args): void
+    {
+        foreach ($this->actionCallbacks($hook) as $callback) {
+            try {
+                $callback(...$args);
+            } catch (Throwable $exception) {
+                report($exception);
+            }
         }
     }
 

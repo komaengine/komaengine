@@ -7,6 +7,7 @@ use App\Support\Koma;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use KomaEngine\PremiumChapters\AdFree;
 use KomaEngine\PremiumChapters\Currencies;
 use KomaEngine\PremiumChapters\Models\ChapterPrice;
 use KomaEngine\PremiumChapters\Models\SeriesDefault;
@@ -58,12 +59,18 @@ class SettingsPage extends Component
     /** @var array{ok: bool, message: string}|null */
     public ?array $planResult = null;
 
+    public bool $adFree = true;
+
+    /** What the last change of the box for ads did, shown beside it. */
+    public ?string $adFreeSaved = null;
+
     public function mount(): void
     {
         Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
 
         $this->currency = (string) $this->settings()->get('currency', '');
         $this->publishableKey = (string) $this->settings()->get(StripeCredentials::PUBLISHABLE_KEY, '');
+        $this->adFree = AdFree::isOn();
         $this->fillPlan();
     }
 
@@ -204,6 +211,15 @@ class SettingsPage extends Component
         $this->fillPlan();
     }
 
+    /** Saved at once: it is about this site only, and the plan in Stripe stays as it is. */
+    public function updatedAdFree(): void
+    {
+        Gate::authorize(PremiumChaptersPlugin::CAPABILITY);
+
+        AdFree::turn($this->adFree);
+        $this->adFreeSaved = $this->adFree ? 'Saved. Subscribers see no ads.' : 'Saved. Subscribers see ads like everyone else.';
+    }
+
     public function render(): View
     {
         $credentials = StripeCredentials::forSite();
@@ -235,6 +251,7 @@ class SettingsPage extends Component
             'plan' => $plan,
             'planLabel' => $plan !== null ? Plan::label($plan) : null,
             'intervals' => Plan::INTERVALS,
+            'adFreeAvailable' => AdFree::isAvailable(),
             'webhookEvents' => StripeEvents::HANDLED,
             'publishableEnvironment' => $credentials->fromEnvironment(StripeCredentials::PUBLISHABLE_KEY)
                 ? $credentials->environmentVariable(StripeCredentials::PUBLISHABLE_KEY)

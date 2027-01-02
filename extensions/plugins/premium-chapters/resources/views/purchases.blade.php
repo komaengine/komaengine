@@ -25,6 +25,9 @@
                 </p>
             @endif
             @if (! $subscribes && ($plan || $owes))
+                @if ($adFree && ! $owes)
+                    <p style="margin-bottom: 0.75rem;">Subscribers read every paid chapter and see no ads.</p>
+                @endif
                 <form method="POST" action="{{ route('plugin.premium-chapters.subscribe') }}">
                     @csrf
                     <button type="submit" class="koma-button">{{ $owes ? 'Pay for your subscription' : 'Subscribe for '.$plan }}</button>

@@ -44,6 +44,7 @@
                         @include('theme::partials.series-card', ['series' => $item])
                     @endforeach
                 </div>
+                <x-community-slot zone="browse" />
                 <div class="pagination-shell">{{ $series->links('theme::pagination') }}</div>
             @else
                 <div class="empty-state catalog-empty"><span class="empty-mark" aria-hidden="true">?</span><strong>No matching series.</strong><p>Try clearing a filter or searching for another title, author, or artist.</p><a class="ks-button dark" href="{{ route('browse') }}">Reset catalog</a></div>

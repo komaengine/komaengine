@@ -87,6 +87,16 @@ return [
         ],
     ],
 
+    'watermark' => [
+        // Seconds one queued batch works on the pages already on the site
+        // before it saves its place and queues the next.
+        'batch_seconds' => 60,
+
+        // Seconds a marked copy stays after its page shows another file, for
+        // readers whose request had already found it.
+        'grace_seconds' => 5,
+    ],
+
     'media_migration' => [
         // Seconds koma:media:migrate waits after pausing media changes, so
         // an upload that started just before it finishes before the last
@@ -261,6 +271,18 @@ return [
             'trigger' => 'When a chapter is scheduled or rescheduled for future publication.',
         ],
         [
+            'name' => 'chapter.submitted',
+            'type' => 'action',
+            'arguments' => 'App\Models\Chapter $chapter',
+            'trigger' => 'After a chapter is sent for review, on a site that reviews chapters before publishing.',
+        ],
+        [
+            'name' => 'chapter.reviewed',
+            'type' => 'action',
+            'arguments' => 'App\Models\Chapter $chapter, string $decision, App\Models\User $editor',
+            'trigger' => 'After an editor decides on a submitted chapter. The decision is "approved" or "returned".',
+        ],
+        [
             'name' => 'page.saved',
             'type' => 'action',
             'arguments' => 'App\Models\Page $page',
@@ -315,6 +337,12 @@ return [
             'trigger' => 'After a comment moderation action is durable.',
         ],
         [
+            'name' => 'watermark.finished',
+            'type' => 'action',
+            'arguments' => 'string $action, int $changed, int $skipped',
+            'trigger' => 'Once, after the watermark was added to (apply) or removed from (remove) the pages already on the site. page.saved does not run for each of them.',
+        ],
+        [
             'name' => 'user.registered',
             'type' => 'action',
             'arguments' => 'App\Models\User $user',
@@ -360,7 +388,13 @@ return [
             'name' => 'monetization.slot',
             'type' => 'filter',
             'arguments' => 'Htmlable $content, string $slot, array $context',
-            'trigger' => 'When an enabled Community header or footer slot is rendered.',
+            'trigger' => 'For each ad spot of a page, while Community advertising is on. $slot is header, footer, home, browse, series, reader-before, reader-between, or reader-after.',
+        ],
+        [
+            'name' => 'monetization.ad_free',
+            'type' => 'filter',
+            'arguments' => 'bool $adFree, ?User $viewer',
+            'trigger' => 'Once per page view, before its first ad spot. Return true to show this reader no ads.',
         ],
         [
             'name' => 'analytics.event',

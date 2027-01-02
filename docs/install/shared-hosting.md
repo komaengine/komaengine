@@ -212,6 +212,7 @@ values you set or check:
 | Setting | Value | Notes |
 |---|---|---|
 | `APP_URL` | `https://manga.example.com` | The site's public address, with `https://` and no trailing slash. The installer updates it from the address you enter. |
+| `TRUSTED_PROXIES` | `203.0.113.7` | Only behind a proxy or a CDN: its addresses, with commas between them. See [A proxy or CDN in front of your site](reverse-proxy.md). |
 | `APP_ENV` | `production` | Already set. |
 | `APP_DEBUG` | `false` | Already set. Never `true` on a public site: error pages would show internal details. |
 | `APP_KEY` | (empty) | Filled in by `php artisan key:generate --force`. Never change it on an existing site. |
@@ -312,6 +313,10 @@ move was not exercised before 1.4.0 (see
 allows a long command over SSH, `php artisan koma:media:migrate` runs the
 same move without the queue.
 
+Adding a [watermark](../watermark.md#pages-already-on-your-site) to the pages already
+on the site, or removing it, runs on the same worker in the same way. Over SSH,
+`php artisan koma:watermark apply` does it without the queue.
+
 ## Update and rollback
 
 Never overwrite the running application in place. Keep the current exact ZIP
@@ -336,7 +341,8 @@ and application directory until the replacement passes acceptance.
    new** or **Upload**) live in `storage/app/extensions/`, so they come along
    with `storage/`. Recreate `public/storage` rather than copying its old link. Copy
    `public/robots.txt` from the old directory as well: the installer wrote it
-   and no package contains one.
+   and no package contains one. Do the same with any file you added to
+   `public/`, such as `ads.txt`.
 3. With the site still closed to writes, run `php artisan optimize:clear`,
    `php artisan storage:link --force`, exactly one
    `php artisan migrate --force` (it also runs the migrations of enabled
@@ -370,8 +376,8 @@ checks that pass open under it, and **Health** shows the same.
 script). When every condition holds and a newer verified release is known,
 an administrator can click **Update to** that version
 ([one-click updates](#one-click-updates)); otherwise update by hand as above.
-One-click updates start with 1.3: going from 1.1.x or earlier to 1.4.3 is a
-manual update. The conditions are:
+One-click updates start with 1.3: going from 1.1.x or earlier to the newest
+version is a manual update. The conditions are:
 
 - The site runs the official release ZIP (`KOMA_RUNTIME=standard`), and no
   file the package lists in `KOMA-FILES.sha256` was changed or removed.
@@ -392,6 +398,8 @@ manual update. The conditions are:
 - The disk has room for three copies of the package plus a copy of the
   database.
 - No archive import is running or waiting.
+- The [watermark](../watermark.md) is not being added to or removed from existing
+  pages.
 
 Before an update switches versions, KomaEngine copies the whole database into
 `storage/app/updates/`, and if the update fails after it starts changing the

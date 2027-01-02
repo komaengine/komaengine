@@ -37,6 +37,7 @@
                         @include('theme::partials.series-card', ['series' => $item])
                     @endforeach
                 </div>
+                <x-community-slot zone="browse" />
                 <div style="margin-top:28px">{{ $series->links('theme::pagination') }}</div>
             @else
                 <div class="empty">No series match your filters.</div>

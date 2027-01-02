@@ -1,0 +1,13 @@
+{
+    "name": "Koma Ads",
+    "slug": "koma-ads",
+    "version": "1.0.0",
+    "description": "Paste your ad network's code or add a sponsor's banner, and choose where it shows: on the home, browse, and series pages, and in the reader.",
+    "author": "KomaEngine",
+    "requires": {
+        "koma": "1.5.0",
+        "php": "8.3.0"
+    },
+    "class": "KomaEngine\\KomaAds\\KomaAdsPlugin",
+    "entry": "koma-ads.php"
+}

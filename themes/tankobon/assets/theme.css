@@ -290,17 +290,19 @@ body.reader { background: #14110e; color: #efe7d9; display: block; }
 .r-modes button.on { background: var(--accent); color: #fff; }
 .r-pref-status { font-size: 11px; color: #a99e8c; }
 
-.reader-stage.paged { min-height: calc(100vh - 56px); display: flex; align-items: center; justify-content: center; }
+.reader-stage.paged { min-height: calc(100vh - 56px - var(--koma-preview-bar, 0px)); display: flex; align-items: center; justify-content: center; }
 .reader-stage.paged .page { display: none; width: 100%; }
 .reader-stage.paged .page.current { display: flex; justify-content: center; }
-.reader-stage.paged .page img { max-width: min(100%, 900px); max-height: calc(100vh - 56px); width: auto; height: auto; object-fit: contain; }
+.reader-stage.paged .page img { max-width: min(100%, 900px); max-height: calc(100vh - 56px - var(--koma-preview-bar, 0px)); width: auto; height: auto; object-fit: contain; }
 .reader-stage.webtoon { display: flex; flex-direction: column; align-items: center; }
 .reader-stage.webtoon .page img { max-width: min(100%, 900px); height: auto; }
 .reader-empty { text-align: center; padding: 80px 20px; color: #a99e8c; display: flex; flex-direction: column; gap: 14px; align-items: center; }
 .reader-missing { display: grid; width: min(520px,calc(100vw - 32px)); min-height: min(70vh,720px); place-content: center; gap: 6px; padding: 24px; border: 1px solid #39342f; background: #221f1c; color: #c8bfae; text-align: center; }
 .reader-missing strong { color: #fffdf8; }
 .reader-end { text-align: center; padding: 60px 20px; }
-.reader-zones { position: fixed; inset: 56px 0 0; display: flex; z-index: 5; }
+.reader-end .btn.ghost { border-color: #5a5148; background: transparent; color: #efe7d9; }
+.reader-end .btn.ghost:hover { background: #221f1c; }
+.reader-zones { position: fixed; inset: 56px 0 var(--koma-preview-bar, 0px); display: flex; z-index: 5; }
 .reader-zones .z { flex: 1; cursor: pointer; }
 
 /* ---- Responsive ---- */
@@ -319,12 +321,12 @@ body.reader { background: #14110e; color: #efe7d9; display: block; }
     .r-chap-btn { padding: 0 9px; font-size: 12px; }
     .r-counter, .r-discuss-label { display: none; }
     .r-modes {
-        position: fixed; right: 50%; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 35;
+        position: fixed; right: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--koma-preview-bar, 0px)); z-index: 35;
         transform: translateX(50%); padding: 4px; background: rgba(34, 31, 28, .96);
         border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 8px 28px rgba(0, 0, 0, .35);
     }
     .r-modes button { min-height: 40px; padding: 8px 14px; }
-    .r-pref-status:not(:empty) { position: fixed; right: 12px; bottom: max(72px, calc(env(safe-area-inset-bottom) + 72px)); z-index: 35; max-width: calc(100vw - 24px); padding: 7px 10px; border-radius: 8px; background: rgba(34, 31, 28, .96); color: #efe7d9; }
+    .r-pref-status:not(:empty) { position: fixed; right: 12px; bottom: calc(max(72px, calc(env(safe-area-inset-bottom) + 72px)) + var(--koma-preview-bar, 0px)); z-index: 35; max-width: calc(100vw - 24px); padding: 7px 10px; border-radius: 8px; background: rgba(34, 31, 28, .96); color: #efe7d9; }
     .reader-stage.webtoon { padding-bottom: 80px; }
     .reader-discussion { padding: 36px 12px 96px; }
     .vol-hero { grid-template-columns: 1fr; }

@@ -4,6 +4,7 @@ namespace App\Engine\Updates;
 
 use App\Engine\Health\BuildIdentity;
 use App\Engine\Health\Heartbeats;
+use App\Media\Watermark\LibraryMarker;
 use App\Models\SeriesArchiveImport;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\Repository;
@@ -112,6 +113,7 @@ class CoreUpdateEligibility
             $this->databaseCheck(),
             $this->diskCheck($web, $cli),
             $this->importsCheck(),
+            $this->watermarkCheck(),
             ...($manifest === null ? [] : [$this->minFromCheck($manifest), $this->phpCheck($manifest, $web, $cli)]),
         ];
         $eligible = collect($checks)->every(fn (array $check) => $check['ok']);
@@ -392,6 +394,20 @@ class CoreUpdateEligibility
             ? self::check('imports', true, 'No archive import is running or waiting.')
             : self::check('imports', false, self::count($count, 'archive import is', 'archive imports are').' running or waiting.',
                 'Wait for them to finish (Series & Chapters → Import Archive).');
+    }
+
+    private function watermarkCheck(): array
+    {
+        try {
+            $active = LibraryMarker::atWork();
+        } catch (Throwable) {
+            return self::check('watermark', false, 'Whether pages are being marked could not be checked.', 'Check that the database is reachable.');
+        }
+
+        return $active
+            ? self::check('watermark', false, 'The watermark is being added to or removed from the pages on this site.',
+                'Wait until it is finished, or pause it (Settings → Media & Storage → Watermark).')
+            : self::check('watermark', true, 'No watermark is being added to or removed from existing pages.');
     }
 
     /** @param  array<string, mixed>  $manifest */
